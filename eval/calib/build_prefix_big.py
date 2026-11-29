@@ -19,7 +19,8 @@
   windows     窗口网格（每句抽 --per-sent 格）→ windows.jsonl + cands.json
   gen         静态窗（≥4 码）N-gram 组句 → gen.tsv（--procs 并行分片）
   ce          判定区预筛 → 只对这些窗补 CE（追加到 luna_mixed 共用缓存）
-  assemble    窗口 + CE + 组句 → cohort.jsonl
+  assemble    窗口 + CE + 组句 → cohort.jsonl（16 池）
+  assemble64  同上但 64 池（cands64 + ce64）→ cohort64.jsonl；只写有组句的窗
 
 用法（研究库根目录）：
   python eval/calib/build_prefix_big.py sentences --per-domain 12000 \
@@ -55,6 +56,7 @@ CANDS2 = OUT2 / "cands.json"
 GEN2 = OUT2 / "gen.tsv"
 TRIED2 = WORK2 / "gen_tried.txt"
 COHORT2 = OUT2 / "cohort.jsonl"
+COHORT64_2 = OUT2 / "cohort64.jsonl"
 SEED = 20261125
 
 
@@ -290,6 +292,38 @@ def cmd_assemble(a):
         f"engine cands missing CE={n_miss} → {COHORT2}")
 
 
+def cmd_assemble64(a):
+    """64 池 cohort（eng 池 = cands64，CE 取全链缓存；gen 取 gen.tsv）。
+    只写有组句的窗（无 gen 的窗 build 侧第一步就跳过）。"""
+    cands = json.load(open(CANDS2.parent / "cands64.json", encoding="utf-8"))
+    ce, gen = L.load_ce_multi(), load_gen_map()
+    n_win = n_miss = n_pad = 0
+    with open(COHORT64_2, "w", encoding="utf-8") as f:
+        for w in L.jsonl_iter(WINS2):
+            gs = [[g["text"], g["score"], g["lead"], g["lead_end"]]
+                  for g in gen.get(w["wid"], [])]
+            if not gs:
+                continue
+            pool = cands.get(w["code"], [])[:L.K_COLLECT_EXT]
+            lns = L.ce_lines(w["ctx"], [c[0] for c in pool],
+                             k_pool=L.K_COLLECT_EXT)
+            rows = []
+            for i, c in enumerate(pool):
+                res = ce.get(lns[i // 10][1], {}).get(c[0])
+                ce3, ntok = (res if res else (None, None))
+                if ce3 is None:
+                    if len(pool) == 1:
+                        n_pad += 1
+                    else:
+                        n_miss += 1
+                rows.append([c[0], c[1], c[2], c[4], c[3], ce3, ntok])
+            f.write(json.dumps(dict(w, eng=rows, gen=gs), ensure_ascii=False)
+                    + "\n")
+            n_win += 1
+    log(f"cohort64: {n_win} 窗（有 gen）· 单候选窗补位 {n_pad} · "
+        f"真缺口 {n_miss} → {COHORT64_2}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -309,6 +343,7 @@ def main():
     p.add_argument("--workers", type=int, default=8)
     p.set_defaults(fn=cmd_ce)
     sub.add_parser("assemble").set_defaults(fn=cmd_assemble)
+    sub.add_parser("assemble64").set_defaults(fn=cmd_assemble64)
     a = ap.parse_args()
     a.fn(a)
 

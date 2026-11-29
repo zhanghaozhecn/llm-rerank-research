@@ -59,3 +59,4 @@ eval/**/*.log
 eval/**/*.txt
 eval/**/*.csv
 eval/**/*.png
+eval/**/*.npy

@@ -579,13 +579,20 @@ int main(int argc, char* argv[]) {
     cparams.n_ctx = N_CTX;
     cparams.n_seq_max = 11;  // seq0 + 10 worker seq（标定窗 MAX_CAND=10, 2026-11-05;
                              // 默认 1 会拒收 seq>=1; 生产 rime_llm 为 12）
-    cparams.n_threads = N_THREADS;
-    cparams.n_threads_batch = N_THREADS;
+    // SIM_THREADS: 线程数覆盖（默认 N_THREADS=6 不变）；跨模型延迟对比时用来对齐生产
+    // 方案里的 cpu_cores（2026-11-29，本机生产=14）
+    int n_threads = N_THREADS;
+    if (const char* th = getenv("SIM_THREADS")) {
+        int v = atoi(th);
+        if (v > 0) n_threads = v;
+    }
+    cparams.n_threads = n_threads;
+    cparams.n_threads_batch = n_threads;
     g_ctx = llama_init_from_model(g_model, cparams);
     if (!g_ctx) { fprintf(stderr, "FATAL: context create failed\n"); return 3; }
     auto t1 = std::chrono::high_resolution_clock::now();
     auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-    fprintf(stderr, "Model loaded in %lld ms (n_ctx=%d threads=%d)\n", load_ms, N_CTX, N_THREADS);
+    fprintf(stderr, "Model loaded in %lld ms (n_ctx=%d threads=%d)\n", load_ms, N_CTX, n_threads);
 
     // CE 管线开关: SIM_NO_CE_PIPE=1 关闭 (同步对照/排查; CPU 模式多进程跑批建议关,
     // 后台 CE 线程会与 ggml 计算线程抢核, 破坏"进程数×6线程≤物理核"的贴核铁律)

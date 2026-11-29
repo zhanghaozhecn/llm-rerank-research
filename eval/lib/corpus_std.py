@@ -68,7 +68,10 @@ WIKI_ARTICLES = os.environ.get(
 WIKI_SENTENCES = os.environ.get(
     "RIME_LLM_WIKI",
     "本机分词注音工程/分读音词频统计/data/sentences_new.txt")  # 句子池（仅旧工具/回归）
-MODEL = os.environ.get("GGUF_MODEL", "d:/gguf_models/Qwen3.5-0.8B-Q4_K_M.gguf")
+# 生产模型（2026-11-29 换代 MNN-Pocket-0.3B Q8_0；bench 类工具默认走它）
+MODEL = os.environ.get(
+    "GGUF_MODEL",
+    "d:/gguf_models/mnn-pocket-0.3b-base/MNN-Pocket-0.3B-Base-Q8_0.gguf")
 SIM_EXE = Path(os.environ.get(
     "RIME_LLM_SIM_EXE", str(PROJ / "cpp/build_sim/Release/sim_rerank_gpu.exe")))
 

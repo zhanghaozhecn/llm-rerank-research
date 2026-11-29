@@ -4,7 +4,7 @@
 路径、无头引擎探针、插件 DLL 批跑（N-gram 组句 / 全句 CE）、窗口 3-token CE
 批跑，以及三个可追加的落盘存储（gen.tsv / genfull.tsv / ce/results.jsonl）。
 构建脚本 luna_mixed_build.py 与分析脚本 luna_mixed_eval.py /
-prefix_confirm_2x2.py 共用——动态仿真按需补算时也走这里的入口，产物幂等追加。
+prefix_class_gate.py 共用——按需补算时也走这里的入口，产物幂等追加。
 
 口径常量与生产 llm_filter.cc 对齐：
   K_COLLECT = 16   Collect 上限（kMaxCollect；30ms 预算不模拟）——**历史口径**，
@@ -48,8 +48,11 @@ WEASEL_DATA = os.environ.get(
 RIME_USER = Path(os.environ.get("APPDATA", "")) / "Rime"
 NGRAM_DIR = Path(os.environ.get("RIME_LLM_NGRAM_DIR",
                                 str(RIME_USER / "llm_ngram")))
-MODEL = os.environ.get("GGUF_MODEL_06B",
-                       "d:/gguf_models/Qwen3-0.6B-Base-Q4_K_M.gguf")
+# 2026-11-29 生产换代：默认模型 = MNN-Pocket-0.3B Q8_0（研究侧 CE 补算 / 分词一律
+# 走它）。复现 0.6B 时代结果时用 GGUF_MODEL_06B 显式覆盖。
+MODEL = (os.environ.get("GGUF_MODEL_POCKET")
+         or os.environ.get("GGUF_MODEL_06B")
+         or "d:/gguf_models/mnn-pocket-0.3b-base/MNN-Pocket-0.3B-Base-Q8_0.gguf")
 LUA_THREADS = os.environ.get("LUNA_MIXED_THREADS", "8")
 
 K_COLLECT = 16

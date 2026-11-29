@@ -56,20 +56,33 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   **2026-11-26 已完成**：ce64 新算 109,026 行、ce64 共 146,405 行全齐、0 真缺口
   （7 条单候选窗的「〇」补位无 CE，生产本就不重排，assemble 计为 pad 不计 miss）；
   结果 16→64 池 wrong 36.15%→29.44%、nonideal 54.41%→52.75%，预算 12 @ 64 池
-  nonideal 52.43%）**、`prefix_confirm_2x2`
-  （前缀确认「窗口路径 × 句级路径」2×2：逐窗静态 + 整句打字动态仿真）、
-  `guard_syllables`（2026-11-24：前缀确认守卫标定——码数 vs 音节数，
-  按「lead 音节 × 剩余音节」出精度/K 敏感表；结论 = 剩余 ≥2 音节、单字 lead 无例外
-  ——2026-11-24 真机定案）、
-  **`prefix_confirm_precision`（2026-11-25：前缀确认精度的上下文/置信度
-  分析——真实上文长/短、空上文、仅前缀 m 字三态 + 规则对照（首 token CE /
-  ngram 句分差 d / 窗口融合 margin wm）+ 逻辑回归 PR + 句级 bootstrap；
-  结论 = 加 `ce1≤11` 把精度 95.27→97.15%（确认量 95.3%，K=2/5/12 全部
-  上升），`ce1≤11∧d≥10` → 98.94% @ 60.8%；空/1 字上文与第 2 次确认是
-  弱档，见研究库 2026-11-25 节）**、
-  **`prefix_confirm_chain`（2026-11-25：整句链式仿真——80 句逐键打完整句、
-  理想选词手动收尾、同句多次确认的序位/上下文精度；产物
-  `eval/prefix_confirm_chain.txt`）**、
+  nonideal 52.43%）**、
+  **`prefix_confirm_funnel`（2026-11-29：前缀自动确认的总效果——组合区
+  首词漏斗 N→M→T→OK；wiki 大 cohort（prefix_big 12,001 句）+ 现 0.6B CE
+  缓存，**不用用户语料**；只取 m=0 窗（后面词是平移，按窗统计会重复计数）；
+  同一组合取最早 L 的窗模拟逐键第一枪；**guard（剩余 <2 音节）是设计内
+  不可确认，从分母移除** Nc = N − guard（guard 含码长<4 的 256：实测裁剪版
+  ngram 无一可确认）。**门 = 53 特征模型 + ctx≥4 ∧ srem≥2 ∧ ta 黑名单**
+  （2026-11-29 定案：p 与码长不设门；`ctx≥4` 实测删掉后触发量反降，故保留；
+  **ctx≥1 token 是 CE 的计算条件不是门**）。OOF（全行 26,145 行重训、5 折
+  按句、τ=0.935）：N=12,001 / guard=1,776 / Nc=10,225 / M=4,301 /
+  T=3,456 / OK=3,422 → T/Nc=33.80%、T/M=80.35%、OK/T=99.02%、
+  OK/Nc=33.47%；旧门 P≥0.95 对照 T/M=76.01%/94.37%。**`--decomp`**：
+  完整损失分解（读 cohort64 的 eng）——no_gen 2,247、结构 1,597
+  （not_span_first 1,114 + lead_absent 481 + 2）、模型<τ 635、上文<4 177、
+  ta 33、抽样 2,080。**`--sweep`** 给出 99.0% 操作点。
+  **1-token 上文 CE 修复（2026-11-29）**：训练行 209 行 ctx 恰 1 token 的
+  内嵌 CE 是锚前旧值 → 按锚后缓存重建（26,085→26,145 行，ok 零翻转）；
+  修复后「去 p+ctx」在 99.0% 精度下 T 由 3,525 降到 3,463（去 ctx 反 −9，
+  去 p +24）——早先 +78 是旧 CE 虚高假象，最终采用「去 p、留 ctx≥4」。
+  **组句空键裁剪 2,244 能出句**，
+  其中 1,195 组合出现可判定形状首词窗（660 guard / 389 lead 不在池 / 3 无句），
+  评分待重建 cohort+CE。产物 `eval/prefix_confirm_funnel.txt`；**⚠ 以上全部为
+  0.6B 口径——2026-11-29 晚生产模型换 MNN-Pocket-0.3B，CE 缓存 / 训练行 /
+  门模型 / τ 需按新模型重算（清单见根 README「生产模型换代」节）**）**、
+  （旧指标脚本 2×2 / precision / chain / by_position / real_corpus /
+  guard_syllables 已于 2026-11-29 随漏斗脚本上线删除；历史结论见
+  `freq-fusion-research.md`）、
   **`token_bucket_sweep`（2026-11-25：按候选总 token 数分桶的 CE 系数标定
   ——1-token 固定 1，其余 5 个系数 (a21,a22,a31,a32,a33) 随机采样+坐标下降
   联合搜索；句子分半诚实；产物 `eval/token_bucket_sweep.txt/.tsv`。
@@ -97,7 +110,9 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   41 可部署 + 12 项 `ss_*` CE 分布** / 300 树 / τ 由 OOF 90% 量分位
   （τ=0.973286、99.22%）；同时写 Lua 平坦表与 C++ 头文件
   （含 8,421 字字频表），落地到插件 `user/prefix_gate_model.lua` 与源码
-  `librime/src/rime/gear/prefix_gate_model.h`）**、
+  `librime/src/rime/gear/prefix_gate_model.h`）。**2026-11-29 增 `--rows-file`
+  / `--tau`**：任意行文件全行训练 + 显式 τ；产 `eval/lgb/prefix_gate_model_full.
+  {lua,h}`（26,145 行 / τ=0.945，**候选未部署**；0.6B 口径，换模型后需重训））**、
   **`xgb_vs_lgb`（2026-11-25：LightGBM vs XGBoost 同预算对照——同 41 特征 /
   同 OOF 分半 / 同 τ 规则；`--tune` 两库各扫 8 组超参、`--export` 导 XGB
   平坦表。结论 = 两库最好点 99.10% 对 99.10%（错误集 92/110 重合、判门
@@ -148,18 +163,8 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   **成本实测 `eval/tools/score_bench*.lua` / `ce_bench.lua`（2026-11-26：
   1-token 候选 0–1ms、多 token 按首 token 成行 ≈8.5ms/行、64 真实候选
   285ms；Step2/3 归一化改为按行一次后同词 64 条 205→38ms）**、
-  **`confirm_by_position`（2026-11-25：现行 53 特征门按「句内第 x 个词」的
-  确认率/正确率——OOF 分数 ≥ τ ∧ p≥0.5 ∧ 非 ta；x 由 sentences.jsonl 的
-  HanLP segs 定。wiki 14,165 窗 → 10,858 确认（76.7%）/ 99.18%，确认率
-  随词位上升 71%→89%、正确率 99.1–99.6%；user 1,581 窗 → 86.6% / 98.32%；
-  产物 `eval/confirm_by_position_{wiki,user}.txt`。**`--cohort class`**
-  （2026-11-26 新树+预算窗）：wiki 20,232→15,251（75.4%）/99.50%、
-  user 2,087→1,875（89.8%）/98.67%）**、
-  **`confirm_real_corpus`（2026-11-25：真机语料的自动确认实测——debug
-  `pfx: exec select` 按最近 W 锚定到 corpus，按「第 n 个词」出确认率/准确率；
-  luna_pinyin 53 次确认 **98.1%**、确认/词 15.3%，首词 30/30、第 2 词
-  15/16；语料是 11-23/11-24 旧门，不能评价现行 53 特征门；
-  产物 `eval/confirm_real_corpus.txt`）**、
+  （真机/词位口径的旧指标 `confirm_by_position` / `confirm_real_corpus`
+  已于 2026-11-29 删除，统一由 `prefix_confirm_funnel` 的组合首词漏斗替代）、
   **`ss_ce_dist`（2026-11-25：CE **分布**特征扩展——同 span（lead 那段码）
   同音簇的 CE 熵/质量占比/极差/相对 margin/近似平局数（12 项）+ 整窗分布
   （4 项）；同 cohort 重算缓存 `eval/prefix_model_rows_v2.jsonl`。结论 =
@@ -265,6 +270,7 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
 - **门 64 池重训主线**（calib，非 scratch）：`prefix_gate_pool64.py`（build = cohort64→span 域训练行；train = 诚实 OOF + 三臂对比 + 导出`lgb/prefix_gate_model_pool64.{lua,h}`，2026-11-27 采用 τ=0.984372）
 - **2026-11-27**：`comp_positions.py`（**W 行 v9 `comp` 类标统计**，todo P0-2「确认门新增触发精度」配套）——读 `comp=窗内位次;最终序位次`（只统计带该字段的行，旧行/skip 行不进分母）：①联想窗占比 ②窗内/最终序位次直方图 ③「联想占窗内第 1 位」窗数与占比（= 门新增触发候选窗上界，此前该窗必返回 nil）与「联想占最终序第 1 位」（显示序回归指标，大幅 >0 = 同 span 精确词没压住联想）④C 行 join（`C.ref`→W id，首词取 `path[0]`）：联想占窗首时提交首词==窗首联想词的比例（≈ 若门自动确认窗首联想的正确率）+ 联想被选重的位次分布。`--json` 另存。
 - **真机逐键监控**（ime 仓 `scripts/type_monitor_wiki.py`，本机维护）：wiki 长句 × 上文 0-8 字、100ms/键，逐键读 corpus W + debug pfx；2026-11-27 深夜轮验证 重训模型确认链真机触发（日志 `scratch/type_wiki_*.log`，排障叙事见 ime 仓 `memory/fix-history.md`——TSF 三层上文缺陷 + debug 写入器轮转断笔）
+- **2026-11-29**：`scratch/ce_len_coef_20261129/`（**按 (Token 数 × 字数) 分键标定 CE123 系数——负结论**，用户指令）：60k wiki 多字词域、留一文章 20 折 OOF（`ui`=`ai`）、生产权重基线层2 **96.817%**（纯 CE 95.257%）；分键臂 **+0.000pp**（56 窗改对/56 改错，CI[−0.035,+0.035]，p=1.00），**全样本 in-sample 上界也只有 +0.060pp**；对照 = 全局重标 +0.028 / 仅 ntok 键 −0.010 / 仅字数键 +0.003 / 粗粒度 +0.022 / **尺度-only −0.067（显著负）**；**按可用位权重和归一 −11.07pp**（= 2026-11-24 F1 加权均值的逐键版本，机理同：归一化翻转 1-token 与多 token 的相对优势，本域 1-token 真值占 65%）。机理 = 错窗 53.7% 同键内、跨键错 margin 中位 2.21 nats（<1 nats 仅 229 窗）、单键 t 曲线**峰顶正是生产 t=1.0**（(2,2) 全网格极差 11.2pp）。**生产常数 (1.0,1.10,0.60) 不动**；CE 求和这一族的权重已饱和，后续该转向窗口内候选对相对特征。报告 `scratch/ce_len_coef_20261129/REPORT.md`（含键分布/系数表/精确 McNemar）；加载器与 `derive_pairfix_ratio.load_domain` 逐元素对拍通过
 
 ## 约定
 

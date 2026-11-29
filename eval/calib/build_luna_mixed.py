@@ -23,7 +23,8 @@
   genfull    5 条组句 lead 不一致的窗补全句 CE（生产 score_full）→ genfull.tsv
   assemble   合并窗口 / CE / 组句 → cohort.jsonl（分析脚本的唯一输入）
 
-用法（环境变量 GGUF_MODEL_06B 可覆盖模型路径，默认 Qwen3-0.6B-Base-Q4_K_M）:
+用法（模型路径走 `luna_mixed_lib.MODEL`：默认 MNN-Pocket-0.3B Q8_0，2026-11-29
+换代；复现 0.6B 结果用 GGUF_MODEL_06B 覆盖）:
   python eval/calib/build_luna_mixed.py sentences --per-domain 1500 --dyn-per-domain 150
   python eval/calib/build_luna_mixed.py windows --per-sent 8
   python eval/calib/build_luna_mixed.py ce_input

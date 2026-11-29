@@ -42,7 +42,7 @@ PARAMS = dict(n_estimators=300, learning_rate=0.05, num_leaves=15,
 TARGET_VOL = 0.90
 
 
-def train(rows, folds=2, target_vol=0.90, target_n=None):
+def train(rows, folds=2, target_vol=0.90, target_n=None, tau_override=None):
     import lightgbm as lgb
     X = np.array([[r["f"].get(c, r["g"].get(c, r["c"].get(c, 0.0)))
                    for c in DEP] for r in rows], float)
@@ -62,6 +62,15 @@ def train(rows, folds=2, target_vol=0.90, target_n=None):
             X[itr], y[itr]).predict_proba(X[ite])[:, 1]
     fire = np.array([r["fire"] for r in rows])
     yb = y.astype(bool)
+    if tau_override is not None:
+        tau = float(tau_override)
+        order = np.argsort(-oof)
+        sel = order[:int((oof >= tau).sum())]
+        print(f"[train] {len(rows)} 行 / {len(DEP)} 特征 / "
+              f"{clf.booster_.num_trees()} 树 / {folds} 折 OOF；"
+              f"τ={tau:.9f}（显式）→ OOF 过门 {len(sel)}，精度 "
+              f"{100*yb[sel].mean():.2f}%（错 {int((~yb[sel]).sum())}）")
+        return clf, tau
     # τ = 覆盖「现行触发量的 90%」所需的分数（P≥0.95 结构触发量；新规则下
     # 含同档新增行）。target_n 可显式覆盖（对齐某个部署量）。
     ntrig = int(fire.sum())
@@ -106,9 +115,9 @@ def dump_trees(clf):
     return trees
 
 
-def write_lua(path, trees, tau, freq):
+def write_lua(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域"):
     L = ["-- 前缀确认门（LightGBM 300×15，53 特征 = 41+ss12）自动生成，勿手改",
-         "-- 生成：eval/calib/export_prefix_gate.py（研究库；2026-11-26 64 池窗重训，span 域）",
+         "-- 生成：eval/calib/export_prefix_gate.py（研究库；%s）" % note,
          "-- feats = 特征向量顺序；f 下标 1-based（0=叶）；score∈[0,1]",
          "return {",
          " n=%d," % len(trees),
@@ -132,9 +141,9 @@ def write_lua(path, trees, tau, freq):
     open(path, "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 
-def write_h(path, trees, tau, freq):
+def write_h(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域"):
     L = ["// 前缀确认门（LightGBM 300×15，53 特征 = 41+ss12）自动生成，勿手改",
-         "// 生成：eval/calib/export_prefix_gate.py（研究库；2026-11-26 64 池窗重训，span 域）",
+         "// 生成：eval/calib/export_prefix_gate.py（研究库；%s）" % note,
          "// 用法：按 kFeats 顺序装 53 维特征 → 每棵树从根 1 走到 f==0 的叶，",
          "//       sum v[node] → p=1/(1+exp(-sum))；p >= kTau 才确认。",
          "#pragma once",
@@ -187,6 +196,10 @@ def main():
     ap.add_argument("--rows", default="v2", choices=["v2", "class"],
                     help="v2 = 旧 cohort（2026-11-25 模型）；class = "
                          "同档新规则预算窗行（2026-11-26 重训）")
+    ap.add_argument("--rows-file", default="",
+                    help="直接给行文件（全行训练；优先于 --rows）")
+    ap.add_argument("--tau", type=float, default=0.0,
+                    help="显式 τ（0 = 按目标量/精度自算）")
     ap.add_argument("--min-ctx", type=int, default=0,
                     help="只训练 ctx≥N 字（生产有效上文门；class 建议 4）")
     ap.add_argument("--folds", type=int, default=2)
@@ -195,7 +208,13 @@ def main():
     ap.add_argument("--lua", default="", help="lua 输出路径（空 = out 下）")
     ap.add_argument("--h", default="", help="h 输出路径（空 = out 下）")
     a = ap.parse_args()
-    if a.rows == "class":
+    if a.rows_file:
+        rows = [json.loads(l) for l in open(a.rows_file, encoding="utf-8")]
+        if a.min_ctx:
+            rows = [r for r in rows if r["f"]["ctx_len"] >= a.min_ctx]
+        print(f"[load] {a.rows_file} 行 {len(rows)}"
+              f"（无 p/码长门；ctx≥{a.min_ctx}）")
+    elif a.rows == "class":
         import prefix_class_gate as G
         rows = [r for r in G._load_rows(
             G.L.EVAL / "prefix_class_rows_budget.jsonl")
@@ -208,14 +227,16 @@ def main():
             rows = [r for r in rows if r["f"]["ctx_len"] >= a.min_ctx]
         print(f"[load] v2 行 {len(rows)}（ctx≥{a.min_ctx}）")
     clf, tau = train(rows, folds=a.folds,
-                     target_n=(a.target_n or None))
+                     target_n=(a.target_n or None),
+                     tau_override=(a.tau or None))
     trees = dump_trees(clf)
     cfreq = M.char_freq()
     os.makedirs(a.out, exist_ok=True)
     lp = a.lua or os.path.join(a.out, "prefix_gate_model.lua")
     hp = a.h or os.path.join(a.out, "prefix_gate_model.h")
-    write_lua(lp, trees, tau, cfreq)
-    write_h(hp, trees, tau, cfreq)
+    note = os.path.basename(a.rows_file) if a.rows_file else "64 池窗重训，span 域"
+    write_lua(lp, trees, tau, cfreq, note)
+    write_h(hp, trees, tau, cfreq, note)
     print(f"[export] {lp} {os.path.getsize(lp)/1024:.0f} KB")
     print(f"[export] {hp} {os.path.getsize(hp)/1024:.0f} KB")
     print("[export] 特征顺序：" + ", ".join(DEP))

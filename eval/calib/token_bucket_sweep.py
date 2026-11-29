@@ -21,6 +21,7 @@
 用法：python eval/calib/token_bucket_sweep.py [--samples 2000] [--seed 1]
 """
 import argparse
+import os
 import sys
 import time
 
@@ -196,6 +197,8 @@ def main():
             parts.append(f"{v:.2f}: {100*w:.2f}/{100*n:.2f}")
         print(f"  {nm}: " + "  ".join(parts))
     suffix = "" if a.window == "top6" else "_" + a.window
+    # 换模型复核时用不同后缀，避免覆盖 0.6B 时代结果（2026-11-29）
+    suffix += os.environ.get("TOKEN_BUCKET_SUFFIX", "")
     with open(L.EVAL / ("token_bucket_sweep" + suffix + ".tsv"), "w",
               encoding="utf-8") as f:
         f.write("half\tp\ttrain_wrong\ttrain_nonideal\ttest_wrong\ttest_nonideal\t"
