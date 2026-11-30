@@ -38,7 +38,17 @@ import corpus_std
 sys.stdout.reconfigure(encoding="utf-8")
 PROJ = corpus_std.PROJ
 SIM_CPU = PROJ / "cpp" / "build_sim" / "Release" / "sim_rerank.exe"
-SIM_GPU = PROJ / "cpp" / "build_sim" / "Release" / "sim_rerank_gpu.exe"
+# GPU 跑批（2026-11-30 用户定案）：exe 必须与 CUDA 构建树（build-cuda）同纪元
+# 的 llama/ggml dll 同目录加载。Release 目录里的 dll 是 11-15 旧栈，故默认
+# 用专用 Release_gpu/（= 08:05 新 exe + 08:04 build-cuda dll）；RIME_LLM_SIM_GPU
+# 可覆盖（相对路径按研究库根解析）。
+SIM_GPU = Path(os.environ.get(
+    "RIME_LLM_SIM_GPU",
+    str(PROJ / "cpp" / "build_sim" / "Release_gpu" / "sim_rerank_gpu.exe")))
+if not SIM_GPU.is_absolute():
+    SIM_GPU = PROJ / SIM_GPU
+if not SIM_GPU.exists():
+    SIM_GPU = PROJ / "cpp" / "build_sim" / "Release" / "sim_rerank_gpu.exe"
 
 
 def resolve(p):

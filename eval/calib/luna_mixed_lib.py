@@ -373,9 +373,13 @@ def load_ce(path=None):
 def load_ce_multi():
     """全链路 CE 合并（sid 幂等，同 sid 同 CE）：旧 16 池 + 扩池 64 两目录。
     扩池后源码目录 `ce/` 与 `ce64/` 都是全链共享，读方一律走这里；
-    写方 `run_ce` 仍写单目录（按缺口补算）。"""
-    out = load_ce(CE_RESULTS_EXT)
-    out.update(load_ce())
+    写方 `run_ce` 仍写单目录（按缺口补算）。big 单域标定（2026-11-30）会把
+    两者指到同一文件——此时只读一次，避免 193MB 缓存重复装载。"""
+    p2 = Path(CE_RESULTS_EXT)
+    out = load_ce(p2)
+    p1 = Path(CE_RESULTS)
+    if p1 != p2:
+        out.update(load_ce(p1))
     return out
 
 

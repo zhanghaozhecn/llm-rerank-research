@@ -112,7 +112,10 @@ def cmd_windows(a):
         cells = B.grid_cells(s)
         take = rng.sample(cells, min(a.per_sent, len(cells)))
         if not any(t[0] == 0 for t in take):
-            m0 = [c for c in cells if c[0] == 0]
+            # 补的 m0 窗必须**可评估**：码长 <4 的组合会被 guard 移出分母
+            # （2026-11-29 定案「码长<4 全 short → guard」），等于没补。
+            # 取最小 L 且 len ≥4（生产第一枪可用口径）。
+            m0 = [c for c in cells if c[0] == 0 and len(c[3]) >= 4]
             if m0:
                 pending_m0.append((s, min(m0, key=lambda t: t[1])))
         for (m, Lg, ctx, code) in take:

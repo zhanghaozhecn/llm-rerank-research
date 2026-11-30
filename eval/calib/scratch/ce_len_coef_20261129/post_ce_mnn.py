@@ -18,9 +18,16 @@ import luna_mixed_lib as L  # noqa: E402
 HERE = Path(__file__).parent
 import os  # noqa: E402
 TAG = os.environ.get('TAG', 'mnn')
+# 2026-11-30 用户定案：big 单域标定（luna 域 = 本机真实用户句，本机语料已混入
+# 大量打字测试句，不再用于标定/测试）。
+BIG_ONLY = TAG in ('mnnwx', 'mnnwxb')
 if TAG == '06b':
     LUNA_CE = L.OUT / 'ce' / 'results.jsonl'
     BIG_CE = L.OUT / 'ce64' / 'results.jsonl'
+elif BIG_ONLY:
+    # 万象池 big 单域：CE 追加写同一 MNN 缓存目录（sid 内容键控，重叠行自动复用）
+    LUNA_CE = L.EVAL / 'ce_mnn_q8_0' / 'results.jsonl'
+    BIG_CE = L.EVAL / 'ce_mnn_q8_0' / 'results.jsonl'
 else:
     LUNA_CE = L.OUT / 'ce_mnn_q8_0' / 'results.jsonl'
     BIG_CE = L.EVAL / 'ce_mnn_q8_0' / 'results.jsonl'
@@ -36,22 +43,28 @@ import export_prefix_gate as E  # noqa: E402
 
 B.COHORT64_2 = HERE / f'cohort64_big_{TAG}.jsonl'
 PG.ROWS64 = HERE / f'prefix_class_rows_budget64_{TAG}.jsonl'
-PG.SOURCES = [(L.COHORT_EXT, L.OUT / 'sentences.jsonl', 'luna'),
-              (B.COHORT64_2, B.SENTS2, 'big')]
+if BIG_ONLY:
+    PG.SOURCES = [(B.COHORT64_2, B.SENTS2, 'big')]
+else:
+    PG.SOURCES = [(L.COHORT_EXT, L.OUT / 'sentences.jsonl', 'luna'),
+                  (B.COHORT64_2, B.SENTS2, 'big')]
 TAU_PROD = 0.922
 
 
 def main():
-    for p, nm in ((LUNA_CE, 'luna CE'), (BIG_CE, 'big CE')):
+    ce_checks = ((BIG_CE, 'big CE'),) if BIG_ONLY else (
+        (LUNA_CE, 'luna CE'), (BIG_CE, 'big CE'))
+    for p, nm in ce_checks:
         if not p.exists():
             raise SystemExit(f'缺 {nm}: {p}')
 
-    if not L.COHORT_EXT.exists():
-        print('[①] luna cohort64（MNN CE）…', flush=True)
-        sys.argv = ['luna_mixed_pool64.py', 'assemble']
-        P.main()
-    else:
-        print(f'[①] 复用 {L.COHORT_EXT}', flush=True)
+    if not BIG_ONLY:
+        if not L.COHORT_EXT.exists():
+            print('[①] luna cohort64（MNN CE）…', flush=True)
+            sys.argv = ['luna_mixed_pool64.py', 'assemble']
+            P.main()
+        else:
+            print(f'[①] 复用 {L.COHORT_EXT}', flush=True)
 
     if not B.COHORT64_2.exists():
         print('[①] big cohort64（assemble64）…', flush=True)
@@ -60,7 +73,8 @@ def main():
     else:
         print(f'[①] 复用 {B.COHORT64_2}', flush=True)
 
-    print('[②] luna + big 53 特征行 …', flush=True)
+    print('[②] big 53 特征行 …' if BIG_ONLY else '[②] luna + big 53 特征行 …',
+          flush=True)
     rows = PG.build()
     print(f'[②] {len(rows)} 行 → {PG.ROWS64}', flush=True)
 
@@ -77,7 +91,8 @@ def main():
         clf = lgb.LGBMClassifier(**E.PARAMS).fit(X[~ite], y[~ite])
         oof[ite] = clf.predict_proba(X[ite])[:, 1]
     from sklearn.metrics import roc_auc_score
-    print(f'[③] 混合域 {len(rows)} 行（luna {int((tag=="luna").sum())} / '
+    domain = 'big 单域' if BIG_ONLY else '混合域'
+    print(f'[③] {domain} {len(rows)} 行（luna {int((tag=="luna").sum())} / '
           f'big {int((tag=="big").sum())}）；结构精度 {100*y.mean():.2f}%；'
           f'AUC {roc_auc_score(y, oof):.4f}', flush=True)
 
@@ -93,26 +108,32 @@ def main():
     ok = np.where(prec_cum >= 0.99)[0]
     tau99 = float(oof[order][int(ok.max())]) if len(ok) else float('nan')
     stat('τ@99% 精度(max vol)', tau99)
+    # 2026-11-30 生产口径：98.5% 精度最大量操作点（big 单域重定）
+    ok985 = np.where(prec_cum >= 0.985)[0]
+    tau985 = float(oof[order][int(ok985.max())]) if len(ok985) else float('nan')
+    stat('τ@98.5% 精度(max vol)', tau985)
     t90, n90 = PG.tau_at(oof, fire, 0.90)
     stat(f'τ(90%量, n={n90})', t90)
-    print(f'  → τ_99 = {tau99:.9f} / τ_90 = {t90:.9f}', flush=True)
+    print(f'  → τ_99 = {tau99:.9f} / τ_98.5 = {tau985:.9f} / '
+          f'τ_90 = {t90:.9f}', flush=True)
 
     np.save(HERE / f'mix_oof_{TAG}.npy', oof)
     np.save(HERE / f'mix_y_{TAG}.npy', y)
     np.save(HERE / f'mix_fire_{TAG}.npy', fire)
     print(f'[③] oof/y 已存 {HERE}/mix_*_{TAG}.npy（可任意扫操作点）', flush=True)
 
-    if TAG != 'mnn':
+    if TAG not in ('mnn', 'mnnwx'):
         print('[④] 漏斗只跑 MNN 臂（见 run_funnel_mnn.py）', flush=True)
         return
 
-    # ④ 漏斗（big 子集）
+    # ④ 漏斗（big 子集；big 单域 τ = 98.5% 操作点）
+    tau_funnel = tau985 if BIG_ONLY else TAU_PROD
     try:
         import prefix_confirm_funnel as F
         F.COHORT = B.COHORT64_2
         F.DATA = PG.ROWS64
         sys.argv = ['prefix_confirm_funnel.py', '--data', str(PG.ROWS64),
-                    '--tau', f'{TAU_PROD}', '--decomp']
+                    '--tau', f'{tau_funnel}', '--decomp']
         print('[④] 漏斗 …', flush=True)
         F.main()
     except Exception as ex:  # 漏斗失败不影响前三步
