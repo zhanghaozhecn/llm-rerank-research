@@ -91,19 +91,35 @@ def cmd_windows(a):
     sents = list(L.jsonl_iter(SENTS2))
     rng = random.Random(SEED + 1)
     wins, by_key = [], {}
+
+    def emit(s, m, Lg, ctx, code):
+        key = (ctx, code)
+        if key in by_key:
+            return
+        wid = "B%07d" % len(wins)
+        by_key[key] = wid
+        wins.append(dict(wid=wid, sid=s["sid"], domain=s["domain"],
+                         m=m, L=Lg, ctx=ctx, code=code,
+                         text=s["text"][m:], dyn=False))
+
+    # 2026-11-30 用户定案：**不允许 m=0（首词）缺席**——漏斗以组合首词为
+    # 指标单位，抽样缺席会系统性低估 T/Nc（旧口径 17.3% 的句子没有 m0 窗，
+    # 只能靠外推）。补的 m0 窗取**最早 L**（= 生产第一枪），且在主循环之后
+    # **追加**、不替换随机样本 → 已有 wid 不位移、旧 CE 缓存按 content-sid
+    # 仍可复用（只需补算新增窗）。
+    pending_m0 = []
     for s in sents:
         cells = B.grid_cells(s)
         take = rng.sample(cells, min(a.per_sent, len(cells)))
+        if not any(t[0] == 0 for t in take):
+            m0 = [c for c in cells if c[0] == 0]
+            if m0:
+                pending_m0.append((s, min(m0, key=lambda t: t[1])))
         for (m, Lg, ctx, code) in take:
-            key = (ctx, code)
-            wid = by_key.get(key)
-            if wid is None:
-                wid = "B%07d" % len(wins)
-                by_key[key] = wid
-                wins.append(dict(wid=wid, sid=s["sid"], domain=s["domain"],
-                                 m=m, L=Lg, ctx=ctx, code=code,
-                                 text=s["text"][m:], dyn=False))
-    log(f"windows={len(wins)} (unique (ctx,code))")
+            emit(s, m, Lg, ctx, code)
+    for s, (m, Lg, ctx, code) in pending_m0:
+        emit(s, m, Lg, ctx, code)
+    log(f"windows={len(wins)} (unique (ctx,code); m0 补窗 {len(pending_m0)})")
     codes = sorted({w["code"] for w in wins})
     log(f"unique codes={len(codes)}; engine probe ...")
     t0 = time.time()

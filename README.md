@@ -787,9 +787,31 @@ luna 混合窗：静态 2,645 次触发 **95.27%**；80 句链式 183 次触发 
    → **不采用**（K≥5 反输）。权衡散点图见
    `eval/calib/scratch/ce_len_coef_20261129/tau_tradeoff.png`。
    **已部署（2026-11-30 用户指令）**：源码 `prefix_gate_model.h` kPrefixTau 与插件 `prefix_gate_model.lua` / `llm_filter.lua` 兜底值同步 0.903；源码 dll 已构建并部署。同批 GUI 改四模式（prefix_confirm 恢复独立键）。
+   **「有效上文 <4 字不确认」下限已删除（2026-11-30 用户定案）**：同一 τ 下
+   A/B（`scratch/ce_len_coef_20261129/funnel_ctx_gate_ab.py`，只改门里的
+   `ctx_len>=N`）——组合首词漏斗 T 3517→3590 / OK 3473→3542（+73/+69，精度
+   98.75→98.66%、K=5 净键 3253→3302）；行级混合域触发 85.55→86.88%、精度
+   98.543→98.503%、K=5 每 26k 行 +261。该下限出自 2026-11-25 的无模型 99%
+   口径（当时 arm C 去 ctx 反 −9），在 98.5% 目标下是净损失。空上文仍不确认
+   （无 CE）；插件侧顺带修掉 `freq_only` 误用 `llm.get_ce3` 陈旧表的问题。
 3. **gen_trim 分布（497,792 窗）CE 补跑中（2026-11-30 启动，CPU 单进程 14 线程，约 13h，可断电续跑；GPU 因数值不一致不可用）**
    —— 现有 26k 行仍是 `gen.tsv`（49,947 窗）口径。若句子 CE 上线前需要按裁剪
    版分布校 τ/漏斗，需补一批 CE（约 +40% 行数）。
+   **采样已改：不允许 m=0 缺席（2026-11-30 用户定案）**：`build_prefix_big.py
+   windows` 对缺 m=0 格的句子**追加最早 L 的 m0 窗**（追加不替换 → 旧 wid /
+   内容键 CE 缓存不位移；旧口径 17.3% 句子无 m0，漏斗只能外推）。重建
+   windows 后需补算新增 m0 窗的 CE（约 2,074 窗，`run_ce_cohort` 按
+   content-sid 只算增量），再重建 cohort64 即得无外推的 T/Nc。
+   **实验引擎词典 = 万象（2026-11-30 用户定案）**：探针 schema `luna_mixed`
+   的 `translator/dictionary` 改为 `wanxiang`，`prepare_probe_user` 把
+   `%APPDATA%\Rime\wanxiang.dict.yaml` 拷进沙箱（`RIME_LLM_WANXIANG_PATH` /
+   `RIME_LLM_WANXIANG_DICT` 可覆盖），探针缓存键带词典身份（旧 luna 池自动
+   失效）。依据：luna 词典缺万象独有词，漏斗 `lead_absent` 4.0% 是评测伪影
+   ——1,759 个 lead **100% 在万象词典且读音匹配、仅 4.1% 在 luna**。切换后
+   cands64 / CE 池整批变化 → 旧 trim CE 补跑已停，按新池重跑（content-sid
+   去重会自动复用重叠行）。引擎词典分发 = Release `wanxiang-dict-20261130`
+   资产（69,480,838 B，sha256 14f29494…），安装器下载后 patch
+   `luna_pinyin.custom.yaml`。「不允许 m=0 缺席」也在此次 windows 重建生效。
 4. **ce_bias λ=1 的「仍最优」只在 0.6B + 锚后复核过**，新模型未重验（表本身
    与模型无关，重验只影响 λ 这个乘数）。
 5. **0.6B 回退档**：`model_path` 可随时切回 `Qwen3-0.6B-Base-Q4_K_M.gguf`；

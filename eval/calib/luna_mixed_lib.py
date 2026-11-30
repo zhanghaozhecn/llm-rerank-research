@@ -46,6 +46,19 @@ SIM_CPU = PROJ / "cpp" / "build_sim" / "Release" / "sim_rerank.exe"
 WEASEL_DATA = os.environ.get(
     "RIME_LLM_WEASEL_DATA", r"C:\Program Files\Rime\weasel-0.17.4\data")
 RIME_USER = Path(os.environ.get("APPDATA", "")) / "Rime"
+# 2026-11-30 用户定案：实验引擎词典 = 万象（与 ngram 词表配套）。
+# 来源优先级：RIME_LLM_WANXIANG_DICT → %APPDATA%\Rime → 研究库 wx 沙箱副本。
+WANXIANG_DICT = Path(os.environ.get(
+    "RIME_LLM_WANXIANG_DICT", str(RIME_USER / "wanxiang.dict.yaml")))
+WANXIANG_DICT_FALLBACK = OUT / "wx" / "user" / "wanxiang.dict.yaml"
+
+
+def wanxiang_dict_path():
+    if WANXIANG_DICT.exists():
+        return WANXIANG_DICT
+    if WANXIANG_DICT_FALLBACK.exists():
+        return WANXIANG_DICT_FALLBACK
+    raise SystemExit(f"万象词典缺失：{WANXIANG_DICT}（或 {WANXIANG_DICT_FALLBACK}）")
 NGRAM_DIR = Path(os.environ.get("RIME_LLM_NGRAM_DIR",
                                 str(RIME_USER / "llm_ngram")))
 # 2026-11-29 生产换代：默认模型 = MNN-Pocket-0.3B Q8_0（研究侧 CE 补算 / 分词一律
@@ -101,12 +114,18 @@ def prepare_probe_user(work=None):
     2026-11-28 基线重采：另放真实账本快照（→ llm_rerank/luna_mixed/
     user_ledger.tsv）——账本有序源在 engine 层按方案目录读账本，研究池
     须与生产同源（B2 起引擎序含账本热词；无账本 = 池退回旧行为）。
-    快照每次调用刷新（真机账本演进后重跑 probe 自动跟进）。"""
+    快照每次调用刷新（真机账本演进后重跑 probe 自动跟进）。
+    2026-11-30 用户定案：实验词典 = **万象**（与万象 ngram 词表配套）——
+    方案 `translator/dictionary: wanxiang`，并把 wanxiang.dict.yaml 拷进沙箱。"""
     user = Path(work or WORK) / "user"
     (user / "lua").mkdir(parents=True, exist_ok=True)
     for name in ("luna_mixed.schema.yaml", "default.custom.yaml"):
         shutil.copy2(PROBE_SRC / name, user / name)
     shutil.copy2(PROBE_SRC / "lua" / "dump_span.lua", user / "lua" / "dump_span.lua")
+    dst = user / "wanxiang.dict.yaml"
+    src = wanxiang_dict_path()
+    if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+        shutil.copy2(src, dst)
     try:
         led = RIME_USER / "llm_rerank" / "luna_pinyin" / "user_ledger.tsv"
         if led.exists():
@@ -142,6 +161,12 @@ def run_probe(codes, work=None, k_probe=None, tag=""):
         for c in codes:
             f.write(c + "\n")
     key = hashlib.md5(fin.read_bytes()).hexdigest() + f":{kp}"
+    # 2026-11-30：词典换成万象后必须让旧池缓存失效——缓存键带词典身份。
+    try:
+        st = wanxiang_dict_path().stat()
+        key += f":wx{st.st_size}.{int(st.st_mtime)}"
+    except OSError:
+        key += ":wx?"
     cached = (fout.exists() and stamp.exists()
               and stamp.read_text(encoding="ascii").strip() == key)
     if not cached:

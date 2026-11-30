@@ -58,7 +58,9 @@ speller:
       - pinyin:/key_correction
 
 translator:
-  dictionary: luna_pinyin
+  # 2026-11-30 用户定案：实验词典必须用万象（与万象 ngram 词表配套；luna 词典
+  # 缺万象独有词，会把 lead_absent 系统性记成结构损失）。
+  dictionary: wanxiang
   preedit_format:
     - xform/([nl])v/$1ü/
     - xform/([nl])ue/$1üe/
