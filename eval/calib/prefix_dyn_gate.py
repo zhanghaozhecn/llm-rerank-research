@@ -18,10 +18,17 @@
 数据：eval/prefix_big/{windows.jsonl,cands64.json,sentences.jsonl} +
       eval/ce_mnn_q8_0/results.jsonl + gen.tsv（原生 sentence）。
 
+特征 = `FEATS_BASE`（59：旧 40 + ss12 + 7 候选侧）+ `FEATS_NEW`（17：
+句首词边界 / 候选间相对量 / 长度归一化 / 词典词性）= `FEATS_ALL`（76）。
+
 跑法（研究库根目录）：
-  python eval/calib/prefix_dyn_gate.py build [--limit N]
+  python eval/calib/prefix_dyn_gate.py build [--limit N] [--dict <dict.yaml>]
   python eval/calib/prefix_dyn_gate.py train
   python eval/calib/prefix_dyn_gate.py export [--tau 0.9]
+
+`build` 的 `--dict` 缺省读 env `RIME_WANXIANG_DICT`；给了才带 `in_dict`/`dict_lf`
+（词表 top `--dict-top`，默认 20000）。`export` 不给 dict 时复用
+`eval/lgb/prefix_dyn_words.tsv`，保证导出模型自带同一份词表。
 """
 import argparse
 import json
@@ -39,11 +46,10 @@ import luna_mixed_lib as L            # noqa: E402
 import prefix_confirm_model as M      # noqa: E402
 
 KCE = (1.0, 1.10, 0.60)
-K_CTX = 20
 ROWS = L.EVAL / "prefix_dyn_rows_big.jsonl"
 OUT_LGB = L.EVAL / "lgb"
 
-FEATS = [
+FEATS_BASE = [
     # ── 组句侧（锚 = 候选 t）──
     "p", "logit_p", "d", "top_score", "n_leads", "cnt_t", "n_gen",
     "st", "tl", "srem", "t_end", "t_chars_cov",
@@ -70,7 +76,7 @@ FEATS_NEW = [
     "p_ce_gap", "p_share", "p_ent", "p_norm", "tl_ratio",
     "in_dict", "dict_lf",
 ]
-FEATS_ALL = FEATS + FEATS_NEW
+FEATS_ALL = FEATS_BASE + FEATS_NEW
 
 
 # ── CE ───────────────────────────────────────────────────────────────
@@ -731,7 +737,7 @@ def export(tau, path=None, dict_path=None, dict_top=20000):
                sym="kDynPrefix")
     print(f"[export] {lp} ({os.path.getsize(lp)/1024:.0f} KB)")
     print(f"[export] {hp} ({os.path.getsize(hp)/1024:.0f} KB)")
-    print("[export] 特征顺序：" + ", ".join(FEATS))
+    print("[export] 特征顺序：" + ", ".join(FEATS_ALL))
 
 
 def main():
