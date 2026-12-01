@@ -30,7 +30,7 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   `prep_user_sc`、`build_user_corpus`、`user_corpus_eval`
 - **ce/**（1）`run_ce_cohort` = CE 跑批统一入口：anchors/samples/input
   三源 × 分片/线程池并行 × 断点续跑 × `--seed-from` 旧链播种
-- **calib/**（29）标定与首选率：`analyze_sc`（单字/词码对 5 合 1）、
+- **calib/**（33）标定与首选率：`analyze_sc`（单字/词码对 5 合 1）、
   `analyze_sel_by_code`、`grid_ctx_cand`（ctx×候选数网格，生产参数）、
   **`sweep_budget`（2026-11-26：纯 CE 首选率 × CE 预算 B 4–18，真实候选窗 + 生产
   CE 缓存，`budget_mask` 与 llm_filter 同构；替代旧 tok×cand 网格；产物
@@ -187,6 +187,7 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   ngram/lead 先验（−0.12pp / AUC −0.0094）与 ss12（−0.12pp / −0.0070）
   有实质贡献，其余组 Δ≤±0.05pp；最小 4 特征 p/d/ce1/wm 差 0.68pp。产物
   `eval/prefix_class_current.txt` / `eval/prefix_class_ablate.txt`）；**2026-11-26 晚已按新规则重训树**（训练集 = 预算窗 class-first 22,319 行、53 特征、5 折 OOF；τ=0.977630192，运行点 OOF 99.46% / 召回 75.80%；导出命令 `export_prefix_gate.py --rows class --min-ctx 4 --folds 5`）**
+  **动态前缀门（2026-12-01）**：`prefix_dyn_gate`（build / train / export；`FEATS_BASE` 59 + `FEATS_NEW` 17 = 76 维，`--dict` 给万象词表则带词典词性）、`dyn_pfx_parity`（源码 dump ↔ 训练侧 `build_window` 逐维）、`dyn_pfx_lua_check`（lua `smoke_prefix_dyn.lua` 输出 ↔ 源码 dump）、`gen_dyn_lua_cases`（dump → lua 用例）；`scratch/dyn_feat_probe`（增量实验）、`scratch/dyn_prefix_len_bias`（CE 首选率的长度偏置量化）。
 - **pairfix/**（4）现行链：`pairfix_pipeline`（SOP 驱动）、
   `derive_pairfix_full`（唯一现行推导）、`audit_tool`（batch/merge/deploy
   三合一）、`audit_review_union`（M1–M8 机械审查）
