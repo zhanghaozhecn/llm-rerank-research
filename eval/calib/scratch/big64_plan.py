@@ -22,7 +22,8 @@ BIG = EVAL / "prefix_big"
 W64 = BIG / "work64"
 W64.mkdir(parents=True, exist_ok=True)
 
-gen = M.load_gen_map(BIG / "gen.tsv")
+gen = M.load_gen_map(BIG / "gen_trim.tsv")  # 2026-11-30 补 gen：用裁剪口径的组句
+# （旧版 gen.tsv → 2,244 个组合有 trim 句却进不了 cohort，漏斗只是下界）
 n_win = elig = 0
 codes = []
 wids = []

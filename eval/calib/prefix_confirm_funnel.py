@@ -222,8 +222,8 @@ def decomp_report(sids, m0_by_sid, guard_all, no_gen_sids, gen_path,
             tot += cnt[k]
     print(f"  {'合计':<26}{tot:>8}{100.0 * tot / len(sids):>8.2f}%"
           f"（N={len(sids)}）")
-    print("  （no_gen 含 2,244 个「裁剪后可出句」的组合——生产两版已实施裁剪，"
-          "本轮 cohort gen 未重建，仍记为未触发）")
+    print("  （no_gen = gen 表无该窗组句；若用 gen.tsv 口径会含「裁剪后可出句」"
+          "的组合，需换 gen_trim.tsv 重跑）")
     assert tot == len(sids), (tot, len(sids))
 
 

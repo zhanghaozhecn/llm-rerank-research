@@ -596,6 +596,14 @@ CSS（冲突语义相似度 = 码组候选对最大词向量余弦，曾用于"�
   均已逆向并可离线查询（适配器 `eval/lib/`），但白名单式词对覆盖率仅 16–21%、
   端到端全面弱于万象 → **n-gram 侧固定用万象 LTS**，两家留档不接生产（§11.9）。
 
+- **LLM 蒸馏 N-gram（2026-11-30 用户定案：关闭，不再尝试）**：社区有直接先例——
+  `rime-qwen-freq`（Qwen3-14B-Base 离线校准 225 万词频 + `lm_head` 蒸馏 PMI `.gram`
+  11.4 MiB，142 条全拼用例 top-1 38.0%→90.9%/92.3%）、Suresh et al. 2021（WFA 近似
+  + KL 蒸馏 n-gram）、Frydenlund et al. 2022（teacher rank 蒸馏）。小规模消融
+  （词频交叉拟合重标 / 上下文 PMI 替换，A/B 各 100 句）**未展开即关闭**——主要理由是
+  函数类天花板（5 字条件表装不下 LLM 的长上下文收益）、计数与 logP 不可直接互换、
+  以及量化/分发/重标定整链成本；收益上界远低于运行时整句重排（+14/+17pp）。脚本已删除。
+
 - 生产 3-token 打分（安全基线）对整句几乎无效：万象 56% / 41%（B 区噪声级），
   必须用**完整候选 token 的 CE**。
 - 整句 CE 成本 ≈ **4ms/候选 token**（0.6B Q4，8 线程；成本 = LM head 行数）：
@@ -813,6 +821,9 @@ luna 混合窗：静态 2,645 次触发 **95.27%**；80 句链式 183 次触发 
    → **不采用**（K≥5 反输）。权衡散点图见
    `eval/calib/scratch/ce_len_coef_20261129/tau_tradeoff.png`。
    **已部署（2026-11-30 用户指令）**：源码 `prefix_gate_model.h` kPrefixTau 与插件 `prefix_gate_model.lua` / `llm_filter.lua` 兜底值同步 0.903；源码 dll 已构建并部署。同批 GUI 改四模式（prefix_confirm 恢复独立键）。
+   **（2026-11-30 晚补 gen 后本项漏斗数字已更新为 T/Nc 62.31% /
+   OK/Nc 61.43% / K=5 4552，见「补 gen 后的漏斗」节；上面 34.40% 是
+   gen.tsv 口径的下界，保留为历史对照。）**
    **「有效上文 <4 字不确认」下限已删除（2026-11-30 用户定案）**：同一 τ 下
    A/B（`scratch/ce_len_coef_20261129/funnel_ctx_gate_ab.py`，只改门里的
    `ctx_len>=N`）——组合首词漏斗 T 3517→3590 / OK 3473→3542（+73/+69，精度
@@ -1023,7 +1034,189 @@ no_gen 组合里 2,244 能出句（残余 3 = 首音节未打完，如 `zhon`）
 ngram 重跑这些组合的 m0 窗（7,750 窗）后：**1,195 个组合**出现「可判定形状」
 的首词窗（剩余≥2 音节 ∧ lead 在引擎池同 span），660 仍 guard、389 lead 不在池、
 3 仍无句——**这 1,195 是当前最大的一块可回收触发**，评分需重建 cohort（eng/CE
-行）后过门，列为下一步；本轮表里仍按未触发计。
+行）后过门，列为下一步（**已于 2026-11-30 晚补齐，结果见下一节**）；本节表仍按
+未触发计。
+
+### 补 gen 后的漏斗：2,244 个 no_gen 组合回收（2026-11-30 晚，MNN/万象池）
+
+上一节表里的 no_gen 2,247 是 **gen.tsv（非裁剪口径）** 的下界。2026-11-30 晚补 gen：
+big64 plan 改读 `gen_trim.tsv`（31,004→47,516 窗）、64 池探针 46,890 码、增量 CE
++100,165 行、cohort64 84,954 窗（真缺口 0）、53 特征行 23,065→**34,163**。
+`TAG=mnnwxb` 重跑漏斗（OOF 5 折按句，gen=gen_trim）：
+
+| 项 | 值 |
+|---|---|
+| N / guard（移出分母）/ Nc | 12,001 / 4,021 / 7,980 |
+| M 首词可判定 | 6,197（M/Nc 77.66%）|
+| T / OK | 4,972 / 4,902 |
+| T/Nc · T/M · OK/T · OK/Nc | **62.31% · 80.23% · 98.59% · 61.43%** |
+| K=5 / K=12 净键 | **4,552 / 4,062**（旧门 P≥.95：2,651 / 250）|
+
+对照**同一 cohort 未补 gen（mnnwx）**：T/Nc 45.40%、OK/Nc 44.82%、K=5 3,445、
+no_gen 2,549。补 gen 后 no_gen 只剩 305（损失分解里 49），**T +1,245 / OK +1,222**
+——此前 45.4% 确为下界，真实约 **62.3%**。guard 因 660 个组合转为「剩余<2 音节」
+而 3,791→4,021，Nc 8,210→7,980；与上面 0.6B 表（guard 1,776 / Nc 10,225）不可
+直接比。新增结构损失 `lead_absent` 209（trim 句的 lead 不在 64 池），但这部分在
+旧口径里是 no_gen，净收益仍是大正。
+
+**τ 不变**：trim cohort 2 折 OOF 34,163 行、AUC **0.9666**；98.5% 最大量 =
+**0.9004**；现役 **0.903 → 83.42% 触发 / 98.516% 精度**（仍在目标上）→
+**生产 τ / 门模型 / 前缀确认参数一律不动**（2026-11-30 用户指令）。
+
+### not_span_first 放宽实验（2026-11-30 晚，负结果）
+
+`build_window(allow_not_span_first=True)` 把「ngram lead 不是同 span 融合序首选」
+的窗也放进树（默认关）：45,469 行（+11,306），not_first 11,344 行，ok 率 **24.2%
+（全窗）/ m0 仅 12.6%**。41 特征 OOF 在 not_first 上 **AUC 0.9586**（树确实能分辨），
+但漏斗（只用 m0，τ=0.9004）：M 6,197→**7,715**，T 4,972→**4,974**、OK
+4,902→**4,902**、K=5 4,552→**4,542**——新增组合几乎全被树拒掉（T/M
+80.23%→64.47%）。τ 扫描：98.5% 精度下最多 +11 K5（噪声）；99% 点（τ=0.940）
+T 4,725 / OK 4,680 / K5 4,455，对照基线 99% 点（τ=0.952）4,686 / 4,643 / 4,428，
+只多 **+27 K5（+0.6%）**，仍属噪声级。
+
+**结论：结构门与树同向，放宽不采用。** 现有 `ss_best_is_lead` / `ss_lead_rank_w` /
+`ss_wgap` 已把同 span 排名喂进树，无需补特征；m0 的非首选 lead 本身 **87% 是错的**
+（同音异字为主），这是该层不可回收的根本原因。脚本
+`scratch/ce_len_coef_20261129/relax_span_exp.py` + `relax_funnel.py`（研究侧，
+`allow_not_span_first` 默认关）。
+
+### 简拼压力测试与 jintiantq（2026-11-30 晚，已闭环）
+
+**口径**：luna_pinyin（全拼）/ 模式 4 / MNN 0.3B / 31 例×2 轮（另有 `--ctx`
+先提交「我们今天」造上文）。测试前按用户要求把 `default.custom.yaml` 的
+`schema_list` 改为 **luna 在前、pdsp 保留**；每次启动宿主先 `wkjl` 探针、只认
+luna 语料新 W 行，确认不到即停。
+
+| 轮次 | 非空提交 | 每键 TSF p50/p95/max |
+|---|---|---|
+| 无上文 | 44/62（71.0%） | 10.2 / 19.7 / 88 ms |
+| 有上文 | 58/62（93.5%） | 45.1 / 60.7 / 75 ms |
+
+- **稳定**：无卡死、server PID 不变；短简拼/全拼正常（`xian` 有上文→西安）。
+- **`jintiantq` 旧行为**：前缀确认选出「今天」、剩余 `tq`；空格×1 不提交（C=0），
+  ×2 仍不提交（W 出现 `intian`+`few_candidates`），回车提交原始码；有上文空格×1
+  直接上屏 ASCII 垃圾 `我们今天intianjintiantq`。`intian` = `jintiantq` 从偏移 1
+  的切片 → Select 后段/位置错位。
+- **根因（无头探针纠正旧判断）**：`jintiantq` 的 `tq` 在引擎里**是**两个音节
+  （preedit `jin tian t q`），引擎有满覆盖满句「今天天气」[phrase/0-9]（4 字 ==
+  4 音节）；旧记录「今天天气是 end=6 补全」不成立。引擎在整码精确命中时**不制造**
+  Sentence 对象（`ScriptTranslation::Evaluate` 的 `has_reliable_phrase` 分支直接
+  跳过 MakeSentences），该 phrase 本身就是满句。真正的显示 bug = `llm_filter` 把
+  **ngram 半句**（`gen_texts[0]`，「今天」cover 7/9）抬到最终序首位、且作为
+  `gen_show` 从窗口/tail 吞掉，压掉引擎满句。
+- **修复（`llm_filter.cc`，dev 构建 `7a8b8c66`；后续 `53e2b46d` 含标准音节格）**：最终序
+  **唯一句子槽** = allc 中首个「覆盖整个活动段（end == seg_end）且非联想/补全
+  （`cand_is_completion`）」的候选；ngram 满覆盖注入在 allc 最前 → 有组句用组句，
+  否则落引擎满句。`gen_show` 改用 `gen_disp_text`（半句只供前缀概率，不占句子槽）。
+  没有任何满覆盖精确候选（尾部不是完整音节序列，如 `jintiantv`）→ 不伪造句子，
+  退回引擎序。守卫（剩余码非完整音节不挂起确认 + 提交/reset 清 pending）保留。
+- **验证**：无头探针 old（`928dcde2`）`jintiantq` 最终序 = 今天 / 今天天气 …
+  （半句首位、且「今天」被吞）；new（`7a8b8c66`）= 今天天气 / 今天听 / … / 今天
+  （第 7）。真机 `scripts/jintiantq_probe.py` **6/6**：空格×1 提交「今天天气」、
+  空格×2 第二下上屏空格、回车提交原码、有上文提交「我们今天今天天气」。
+- **引擎“没有 sentence”的两种情形**（回答「是否存在」）：① 常见 = 有满覆盖精确
+  phrase、无 Sentence 对象（`jintian`/`nihaoma`/`jintiantq` 都属此类，phrase 即
+  满句）；② 尾部不是完整音节序列（`jintiantv`/`nihaov`/`jintiantvv`）→ 探针 985
+  条候选里**没有任何满覆盖候选**（最长 span 0-8），此时任何一方都组不出字数正确的
+  句子，「自己组一个」无材料可组。故兜底链实际是：ngram 满句 → 引擎满覆盖精确候选
+  → 不设句子槽（不伪造）。
+- 细节/日志/脚本见 `rime-llm-ime/memory/jianpin-stress-20261130.md`。
+
+### N-gram 组句与简拼：标准实现调研与落地（2026-11-30）
+
+**结论**：主流输入法的组句不是「用输入串去精确查词表」，而是三段式：
+**拼音串 → 音节格（含全拼/简拼/模糊/纠错/补全边）→ 词格（按音节路径查词）→
+n-gram 打分 + Viterbi/beam 回溯**。简拼不是另一种码，而是**音节边的一种
+spelling 变体**；语言模型不需要知道缩写，只在路径层用上下文消歧义。我们的
+`llm_ngram` 只做了第 3 段和第 2 段的「全拼码串精确匹配」，缺了音节格/缩写边，
+所以纯简拼与混合输入必空。
+
+**已实现（2026-11-30 晚；源码 `53e2b46d` / 插件 `48a3cadd`）**
+
+- **索引 v2**：词条键从全拼码串改为**音节 ID 序列**（`CodeMeta.len` = 音节数），
+  缓存 80.3MB，另存音节拼写表（重建 forms）；v1 缓存自动失效重建。
+- **音节格**：输入串按 spelling 形式建边——全拼、简拼首字母（含 `zh/ch/sh`）；
+  整码存在全拼路径时只留全拼边（镜像 Rime 剪枝），否则启用缩写边（罚
+  `log 0.1` ≈ −2.30/音节）。混合输入（`jintiantq` = 今天 + tq）天然支持。
+- **词格**：按音节 ID 序列在排序数组上做分块遍历（等价音节 trie，无新 trie 结构）；
+  纯简拼 span 走**首字母索引**（按首字母懒构建：`jttqzm` 6 音节首用 ~150ms、
+  热后 12ms；纯 DFS 原为 159ms）。每 span 候选帽：全拼 8 / 含简拼 20。
+- **启动条件**：`min_syllables=5`（按到最远可达位置的**最小**音节数——退化切分
+  不会把 4 音节码算成 6 音节）。3–4 音节 = 词，交引擎候选（已含简拼边）+
+  CE/用户词频融合；实测 `bjdx` 引擎 北京大学 vs ngram 比较东西、`jintiantq`
+  引擎 今天天气 vs ngram 今天提前。`RIME_LLM_NGRAM_MIN_SYL` 可覆盖（0=关）。
+- **显示**：唯一满句槽 = ngram 满覆盖首条；无组句时按**融合序**（窗内 `candidates_`
+  → 窗外 `tail`）取首个满段精确候选；都没有则不伪造句子。
+- **验证**：全拼回归与旧版逐位一致（`jintiantianqi` −16.477742 等）；源码/插件
+  输出逐位相同；增量对拍 32 步 `fail=0`；真机 `zgr`→中国人、`bjdx`→北京大学、
+  `jttqzm`→具体提前怎么（有上文→今天提前怎么）、`jintiantq`→今天天气（6/6）。
+
+**各家实现**
+
+- **Rime / librime**：`Prism` 存一个音节的全部 spelling 变体，`Syllabifier` 的
+  `CommonPrefixSearch` 为每个匹配建边并标 `SpellingType`：`kNormalSpelling`
+  0、`kAbbreviation`（简拼，罚 ≈ −2.3 = log 0.1）、`kCompletion`（补全，
+  −2.995 = log 0.05）、纠错 credibility −4.605 = log 0.01；`zh/ch/sh` 也可作为
+  两字母缩写（`pinyin.yaml` 的 `abbrev/^([zcs]h).+$/$1/`）。`Dictionary::Lookup`
+  沿**音节图**匹配词条，词表只需全拼读音 + 音节边界；`Poet` 在词图上做 beam
+  search，`octagram` 插件用 `.gram` 打分。所以 `zgr`→中国人是引擎拼写层给的，
+  不是词表里有 `zgr` 这个键。
+- **青简（Rust，开源）**：音节序列切 1–8 个音节的**重叠 span**，每个 span 查词典
+  （音节子序列精确匹配）；**含简拼位的 span 用前缀匹配**（首字母匹配几十个字），
+  无简拼 span 最多 6 个候选、含简拼 20 个；beam Viterbi（宽度 8）+ 回溯指针；
+  未知音节占位 −30；bigram λ=0.8，个人 n-gram 插值；官网标称 1–3ms/键。
+- **C-PAK / PhraseWriter（Zhai 等，TOCHI 2023）**：简拼启发的前缀输入，164k
+  unigram + 1.3M 个 2–5 元 n-gram，beam 宽度 20；分数 = 语言模型分 + 前缀到词的
+  编辑/扩展代价。
+- **专利 US9471566**：Syllable Segmenter → Lattice Builder（用 unigram 剪枝）
+  → Context Searcher（统计语言模型）。
+- **NNLM pinyin IME 论文**：拼音切分 → 候选词获取 → **候选词格上 Viterbi 解码**
+  （back-off n-gram / Kneser-Ney）。
+- **万象 RIME-LMDG**：32GB 语料训练的多阶字级 n-gram（KenLM），经 Rime 的
+  grammar/poet 使用；简拼同样由 Rime 拼写层负责。
+- **witogram**：把 octagram 换成 KenLM，stock pipeline = `ScriptTranslator` +
+  `Poet` beam search（w=7），进一步说明「音节图 + 词图 + LM」是标准骨架。
+
+**我们的偏差（`librime/src/rime/gear/llm_ngram.cc`）**
+
+- 词表只载万象六库，`NormalizeReading` 把读音里的空格（音节边界）**去掉了**，
+  索引键 = 全拼串（`beijing`/`zhongguoren`）。
+- 查词 `FindCode` 是**码串精确匹配**（长度相等 + memcmp）→ `bjdx`/`zgr`/`nh`
+  的任何切片都查不到，beam 第一步就空。
+- `abbrev.dict.yaml`（34k 两字母简拼）在目录但不在加载列表；没有
+  abbreviation/completion/fuzzy 边，也没有 −2.3/−3.0 这类边罚分。
+- 结论：**这是组句器前端的实现缺陷**，不是「简拼交给引擎」的设计取舍。
+
+**改造方案（两版同构，先源码后插件）**
+
+1. **保留音节边界建索引**：读音按空格切音节 → syllable id；词 → syllable-id 序列
+   哈希（span 查询）。词表不变（万象六库），缓存格式升版。
+2. **输入建音节格**：对输入串做 DP，边 = 全拼拼写 / 首字母（含 `zh/ch/sh`）/
+   模糊变体（二期）/ 补全，边带类型与罚分；混合输入天然支持（每个音节独立选
+   拼写形式）。单字母尾在「缩略模式」算合法音节，在全拼模式可沿用裁剪策略。
+3. **音节路径 → 词边**：沿图枚举 1..8 音节的路径，按 syllable-id 序列查词；
+   每 span 按 unigram 取前 K（无简拼 6 / 含简拼 20，防爆炸），文本去重。
+4. **打分/搜索复用现有 beam**：`log(wt)-log(1e8) + gram.Query(...) + 边罚分`；
+   未知音节可占位（−30）或留给引擎兜底；输出仍带 `words[].code_end`。
+5. **评估**：全拼回归必须与现版 100/100 对拍一致；新增纯简拼（`zgr`/`bjdx`/
+   `zgrm`/`nh`）与混合（`jintiantq`/`womenjintiantq`）的 hit@1/5 与延迟；
+   通过后再镜像插件 `cpp/ngram.cpp`。
+
+**待定/风险**：纯简拼歧义极大（每个字母 = 一个声母，候选靠 LM 排序），需要
+span 候选帽 + beam 控制；单字母尾是否算完整音节要按显示规则定；模糊音 algebra
+很大，一期只做全拼 + 首字母（含 zh/ch/sh）；span 索引的内存/加载时间要实测。
+
+**来源**：[librime dictionary/translation](https://deepwiki.com/sbxlm/librime/4-dictionary-and-translation-system)、
+[syllabifier.cc](https://cdn.jsdelivr.net/gh/rime/librime@latest/src/rime/algo/syllabifier.cc)、
+[rime-octagram-data](https://github.com/lotem/rime-octagram-data)、
+[librime-witogram](https://github.com/levelel/librime-witogram)、
+[青简·句子转换与 Viterbi](https://zread.ai/qingjian-team/qingjian/10-sentence-conversion-and-viterbi)、
+[青简官网](https://qingjian.app/en/about)、
+[C-PAK (TOCHI 2023)](https://dl.acm.org/doi/full/10.1145/3544101)、
+[C-PAK PDF](https://www.shuminzhai.com/_files/ugd/62dd15_c517552b0d104af196170849af58b60a.pdf)、
+[US9471566](https://patents.google.com/patent/US9471566)、
+[NNLM pinyin IME](https://core.ac.uk/download/286959681.pdf)、
+[万象 RIME-LMDG 介绍](https://meta.appinn.net/t/topic/71420)。
 
 ### 按 token 数分桶的 CE 系数标定（2026-11-25，方向性正、幅度小）
 
@@ -1171,6 +1364,95 @@ token 数**分桶，1-token 固定 1，其余 5 个系数 `(a21,a22,a31,a32,a33)
      缓存 ctx=「。」的 sid 行是「。。」锚口径（==1 锚再垫一层），裸「。」
      反事实必须 `SIM_CTX_ANCHOR=0` 且落临时目录（`n0_bare_punct_ce/`，
      n0 两脚本共享），不可写回共享缓存。
+
+# 原生 sentence 接入与门重训（2026-12-01）
+
+- **实现**：`librime/plugins/octagram` + `translator/sentence_over_phrase` /
+  `sentence_ignore_user_dict`；源码 filter `llm_rerank/native_sent` 直接用原生
+  `sentence` 的 weight/首词/lead_end/components，不再调自研组句器；插件 lua
+  同步 `native_gen`（Candidate 暴露 weight/lead/lead_end）。真机模式 4 稳定。
+- **原生 gen 数据（冷账本，`max_sentences=20` + cutoff 10 + force）**：
+  big `prefix_big/gen.tsv` = 593,319 行 / 51,841 wid（覆盖 99.8%）；
+  luna `luna_mixed/gen20.tsv` = 120,203 行 / 9,442 wid。旧自研 gen 备份为
+  `gen_our_engine.tsv` / `gen20_our_engine.tsv`。
+- **门重训受阻（2026-12-01 上半场，历史）**：`prefix_class_gate.py build
+  --window budget` 用原生 gen 后 class 行仅 **15**（旧 25,152）。miss 主导 =
+  `guard`（原生首词是万象长词，如 jttqzm lead=今天天气 4 音节、剩余 <2）与
+  `win_lt2`；继续用旧 lead 规则无法得到可训练样本。另：旧 class builder 读
+  `luna_mixed/ce64`，big 单域 MNN CE 在 `eval/ce_mnn_q8_0/results.jsonl`
+  （400MB）。→ 由此转入下面的候选侧动态前缀。
+- **候选侧动态前缀（2026-12-01 落地）**：lead 不绑定 Ngram 分词——每个窗口
+  取候选文本 `t`（start=段首、收在段内、非 sentence/completion、L≥2、
+  剩余 ≥2 音节）作动态前缀；`P(t)` = top-20 句子中以 `t` 开头的权重质量
+  （softmax 归一）。59 特征（在旧 40+ss12 上以 `t` 为锚，并新增 `l_syl` /
+  `t_rank_ce` / `n_elig` / `is_longest` / `support_share` / `p_ratio` /
+  `rem_syl`）；LightGBM **400 树 / 15 叶**。
+- **短词 CE 偏置的处理（用户 2026-12-01 提问后的设计定案）**：CE 求和天然
+  偏短词，**不能拿来跨长度挑确认目标**（那会把确认永远压在 1–2 字）。确认是
+  「押注省键」的决策问题：模型逐候选输出校准概率 `q = P(真值以 t 开头)`
+  （长度 `l_syl` 是特征，长度偏置由模型吸收），决策 = **`q ≥ τ` 的候选里取
+  最长**（同长取 q 大）。依据：确认正确时长/短前缀按键成本相同（都省一次
+  选择），但长前缀吃掉更多输入、剩余歧义更小 → 正确时长前缀弱占优；错误
+  代价（退格）已由 q 的校准吸收。τ 按 big 单域 K=5 净键口径标定。
+- **数据/结果（big 单域，原生 gen + `eval/ce_mnn_q8_0` MNN CE，τ=0.94）**：
+  28,760 窗 / 200,417 候选行（L≥2）；OOF AUC **0.9946**。τ=0.94 → 确认
+  **10,873 窗（37.8%）**、窗级精度 **98.42%**、K=5 净键 **9,841**；确认
+  长度 L≥3 占 **32.1%**（L4 924 / L5 74 / L6 35）。行级分长度精度
+  L2 98.8% / L3 98.4% / L4 99.1% / L5 98.8% → 单 τ 可用。同窗对照：旧结构
+  规则（原生 lead + P≥0.95 + 同档首选）触发 42.5%、精度 85.24%（L≥2 仅
+  82.35%、K=5 **−513**）；「CE 序首选」49.67%；「最长候选盲选」43.82%——
+  模型判别是主要收益来源。
+- **对拍（必做）**：源码 `RIME_LLM_PREFIX_DYN_DUMP=<文件>` 导出原始输入
+  （窗口/池/CE/组句）与逐候选 59 维 → `eval/calib/dyn_pfx_parity.py` 用训练
+  侧同一个 `build_window` 逐维比对（**59 维全等**；char_freq 表已改双精度
+  导出）；插件 lua `cpp/smoke_prefix_dyn.lua` 用同一批用例复算
+  （**476 行 q/特征全等、最长优先决策一致**）。
+- **产物与开关**：`eval/lgb/prefix_dyn_gate_model.{lua,h}`（h 符号前缀
+  `kDynPrefix*`，落 `librime/src/rime/gear/prefix_dyn_gate_model.h`）；源码
+  `llm_rerank/prefix_dyn`、插件 `cfg.prefix_dyn`（默认关，A/B；旧 lead 门
+  整条保留）。
+- **仍待**：插件 installer 的 grammar/根链接 + 同源 rime.dll 分发（无原生
+  sentence 时动态前缀无 gen 证据，插件版只能回旧 lead 门）。
+- **新特征增量实验（2026-12-01，`eval/calib/scratch/dyn_feat_probe.py`）**：
+  输入换成候选侧 `t` + top-20 前缀质量后，59 特征缺三类量，且都能在生产侧
+  现算 → ① **句首词边界**（原生句 `lead_end`：`t` 落在首词内部 vs 跨过首词，
+  `le_ge_p` / `le_lt_p` / `le_ge_n` / `sw_gap` / `is_best_lead`）；② **候选间
+  相对位置**（`p_rank` / `n_longer` / `p_max_longer` / `p_gap_long` /
+  `p_argmax` / `p_ce_gap` / `p_share` / `p_ent` + CE 侧 `ce_min_elig` /
+  `ce_long` / `ce_gap_long` / `ce_rank_frac`）；③ **长度归一化质量**
+  （`p_norm = p^(1/L)`、`tl_ratio`）；另测**词典词性**（`in_dict` / `dict_lf`，
+  万象 2.18M 词表）。
+  同数据（28,760 窗 / 200,417 行）2 折 OOF、同 PARAMS 的对照：
+
+  | 特征集 | AUC | τ=0.94 窗/精度/K=5 | τ=0.96 K=5 | τ=0.97 K=5 |
+  |--------|-----|--------------------|-----------|-----------|
+  | 基线 59 | 0.9946 | 10,873 / 98.42% / 9,841 | 9,305 | 8,789 |
+  | +15 派生 | 0.9949 | 10,903 / 98.45% / 9,889 | 9,434 | 8,939 |
+  | +17(+词典) | 0.9950 | 10,837 / 98.55% / 9,895 | 9,474 | 8,948 |
+  | +21(+CE相对) | 0.9951 | 10,878 / 98.49% / 9,894 | 9,464 | 9,044 |
+
+  结论：增益**小但方向一致**（同 τ 净键 +0.5%，τ 收到 0.96/0.97 时 +1.8%/2.9%，
+  可换「同覆盖更高精度」）；增益榜 top 仍是 `ce_per_char` / `wm`（**CE 归一化
+  后是跨长度最强单特征**，与「CE 求和不作选择键」不矛盾——它只作特征），
+  新特征里有效的是 `p_norm`、`p_gap_long`、`ce_gap_long`、`dict_lf`、
+  `is_best_lead`、`le_ge_p`、`sw_gap`、`ce_rank_frac`；`p_rank`/`p_share`/
+  `p_ent`/`tl_ratio`/`p_argmax` 基本冗余（增益 ≈0）。
+  需要**新采集**才能加的信号（当前数据没有）：t 在上下文条件下的 Ngram
+  路径分（`P(t|ctx)`）、用户账本热词先验（训练是冷账本）、同句链式确认状态
+  （上一窗确认位置/剩余音节）、句子质量 top-k 而非固定 20。
+- **76 维版已落地（2026-12-01，用户定案）**：`FEATS_NEW` 17 维（上面 15 个
+  派生 + `in_dict`/`dict_lf`）进 builder / C++ / lua 三端。词表 = 万象词频
+  **top20k**（`eval/lgb/prefix_dyn_words.tsv`；FNV-1a32 → C++
+  `kDynPrefixWordHash/WordLog` 二分、lua `words[hash]`，生成时按哈希去重）。
+  重训结果（同 28,760 窗 / 200,417 行、2 折 OOF）：AUC **0.9949**；τ=0.94 →
+  确认 **10,861 窗（37.8%）**、精度 **98.59%**、K=5 净键 **9,943**（+102 vs
+  59 维）；τ=0.96 → 98.96% / 9,412；τ=0.97 → 99.10% / 8,914。**τ 取 0.94
+  （与 59 维同档精度、净键 +1%）**，模型 `eval/lgb/prefix_dyn_gate_model.{lua,h}`
+  已刷新（h = 76 特征 / 400 树 / 20,000 词，符号 `kDynPrefix*`）。
+  对拍：源码 dump + `dyn_pfx_parity.py` → **76 维全等**（184 窗 / 498 行 /
+  37,848 个特征值）；插件 lua `cpp/smoke_prefix_dyn.lua` → `dyn_pfx_lua_check.py`
+  → **76 维 + q 全等**（184 窗 / 498 行）。
+
 
 # 三、限制
 

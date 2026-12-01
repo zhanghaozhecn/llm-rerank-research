@@ -62,7 +62,7 @@ def load_syll():
 
 
 # ── build ─────────────────────────────────────────────────────────────
-def build_source(path, syls, cfreq, syll, tag):
+def build_source(path, syls, cfreq, syll, tag, allow_not_span_first=False):
     rows, miss = [], Counter()
     nw = nwin = 0
     for w in L.jsonl_iter(path):
@@ -99,7 +99,8 @@ def build_source(path, syls, cfreq, syll, tag):
         ced = {e[0]: (e[5], e[6]) for e in eng}
         row, why = G.build_window(w, pool, gs, ced, syls.get(w["sid"], []),
                                   cfreq, tag, "budget", rule="span",
-                                  syll=syll)
+                                  syll=syll,
+                                  allow_not_span_first=allow_not_span_first)
         if row is None:
             miss[why] += 1
             continue
@@ -109,7 +110,7 @@ def build_source(path, syls, cfreq, syll, tag):
     return rows, miss
 
 
-def build():
+def build(allow_not_span_first=False):
     cfreq = M.char_freq()
     syll = load_syll()
     rows = []
@@ -119,7 +120,8 @@ def build():
                   flush=True)
             continue
         syls = {s["sid"]: s["syls"] for s in L.jsonl_iter(sent_path)}
-        r, _ = build_source(path, syls, cfreq, syll, tag)
+        r, _ = build_source(path, syls, cfreq, syll, tag,
+                            allow_not_span_first=allow_not_span_first)
         rows += r
     with open(ROWS64, "w", encoding="utf-8") as f:
         for r in rows:

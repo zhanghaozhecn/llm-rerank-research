@@ -122,7 +122,7 @@ def main():
     np.save(HERE / f'mix_fire_{TAG}.npy', fire)
     print(f'[③] oof/y 已存 {HERE}/mix_*_{TAG}.npy（可任意扫操作点）', flush=True)
 
-    if TAG not in ('mnn', 'mnnwx'):
+    if TAG not in ('mnn', 'mnnwx', 'mnnwxb'):
         print('[④] 漏斗只跑 MNN 臂（见 run_funnel_mnn.py）', flush=True)
         return
 
@@ -132,8 +132,13 @@ def main():
         import prefix_confirm_funnel as F
         F.COHORT = B.COHORT64_2
         F.DATA = PG.ROWS64
-        sys.argv = ['prefix_confirm_funnel.py', '--data', str(PG.ROWS64),
-                    '--tau', f'{tau_funnel}', '--decomp']
+        funnel_args = ['prefix_confirm_funnel.py', '--data', str(PG.ROWS64),
+                       '--tau', f'{tau_funnel}', '--decomp']
+        if BIG_ONLY:
+            # 2026-11-30 补 gen：cohort/行已按 gen_trim 重建，漏斗的 gen 也必须
+            # 读 gen_trim，否则那 2,244 个组合仍会被判成 no_gen（下界）。
+            funnel_args += ['--gen', str(B.GEN2.parent / 'gen_trim.tsv')]
+        sys.argv = funnel_args
         print('[④] 漏斗 …', flush=True)
         F.main()
     except Exception as ex:  # 漏斗失败不影响前三步

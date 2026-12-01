@@ -105,7 +105,7 @@ def window_ced(ctx, pool, ce):
 
 
 def build_window(w, pool, gen, ced, syls, cfreq, tag, mode="top6",
-                 rule="class", syll=None):
+                 rule="class", syll=None, allow_not_span_first=False):
     """rule = 结构触发域（模型只判结构层放行的 lead）：
       class = 同字数档首选（2026-11-26 部署模型的训练域）
       span  = 同 span [0, le) 首选 ∧ 单字 lead 跳过音节不完整字（tier 1）
@@ -166,7 +166,7 @@ def build_window(w, pool, gen, ced, syls, cfreq, tag, mode="top6",
                 continue
             cf = i
             break
-        if cf != lead_i:
+        if cf != lead_i and not allow_not_span_first:
             return None, "not_span_first"
     else:
         tier_above = -1

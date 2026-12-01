@@ -115,8 +115,14 @@ def dump_trees(clf):
     return trees
 
 
-def write_lua(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域"):
-    L = ["-- 前缀确认门（LightGBM 300×15，53 特征 = 41+ss12）自动生成，勿手改",
+def write_lua(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域",
+              words=None):
+    """words=[(词, log1p 频)]：可选词表（动态前缀门的 in_dict/dict_lf）。
+
+    序列化成 `[fnv1a32(词)] = logf` —— 与 C++ 侧 kDynPrefixWordHash/
+    kDynPrefixWordLog 同一组（生成时已按哈希去重）。
+    """
+    L = ["-- 前缀确认门（LightGBM 自动生成，勿手改）",
          "-- 生成：eval/calib/export_prefix_gate.py（研究库；%s）" % note,
          "-- feats = 特征向量顺序；f 下标 1-based（0=叶）；score∈[0,1]",
          "return {",
@@ -127,43 +133,50 @@ def write_lua(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span �
     for f, th, lc, rc, val in trees:
         L.append("  {f={%s},t={%s},l={%s},r={%s},v={%s}}," % (
             ",".join(str(x) for x in f),
-            ",".join("%.17g" % x for x in th),
+            ",".join("%r" % x for x in th),
             ",".join(map(str, lc)), ",".join(map(str, rc)),
             ",".join("%.9g" % x for x in val)))
     L.append(" },")
     L.append(" freq={")
-    items = ["[%s]=%.6f" % (json.dumps(c, ensure_ascii=False), v)
+    items = ["[%s]=%.9g" % (json.dumps(c, ensure_ascii=False), v)
              for c, v in freq.items()]
     for i in range(0, len(items), 6):
         L.append("  " + ",".join(items[i:i + 6]) + ",")
     L.append(" },")
+    if words:
+        import prefix_dyn_gate as DG
+        L.append(" words={")
+        items = ["[%d]=%.17g" % (DG.fnv1a32(w), v) for w, v in words]
+        for i in range(0, len(items), 4):
+            L.append("  " + ",".join(items[i:i + 4]) + ",")
+        L.append(" },")
     L.append("}")
-    open(path, "w", encoding="utf-8").write("\n".join(L) + "\n")
+    open(path, "w", encoding="utf-8").write(chr(10).join(L) + chr(10))
 
 
-def write_h(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域"):
-    L = ["// 前缀确认门（LightGBM 300×15，53 特征 = 41+ss12）自动生成，勿手改",
+def write_h(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域",
+             words=None, sym="kPrefix"):
+    """sym：符号前缀（旧门 kPrefix、动态前缀门 kDynPrefix —— 两份头可同 TU）"""
+    L = ["// 前缀确认门（LightGBM 自动生成，勿手改）",
          "// 生成：eval/calib/export_prefix_gate.py（研究库；%s）" % note,
-         "// 用法：按 kFeats 顺序装 53 维特征 → 每棵树从根 1 走到 f==0 的叶，",
+         "// 用法：按 kFeats 顺序装特征 → 每棵树从根 1 走到 f==0 的叶，",
          "//       sum v[node] → p=1/(1+exp(-sum))；p >= kTau 才确认。",
          "#pragma once",
          "#include <cstdint>",
          ""]
     L.append("// " + ", ".join(DEP))
-    L.append("static constexpr int kPrefixFeatN = %d;" % len(DEP))
-    L.append("static constexpr int kPrefixTreeN = %d;" % len(trees))
-    L.append("static constexpr double kPrefixTau = %.9g;" % tau)
-    L.append("static constexpr int kPrefixNodeN = %d;"
-             % sum(len(t[0]) for t in trees))
-    # 每棵树在全局节点数组里的起点（1-based，0 = 无）
+    L.append("static constexpr int %sFeatN = %d;" % (sym, len(DEP)))
+    L.append("static constexpr int %sTreeN = %d;" % (sym, len(trees)))
+    L.append("static constexpr double %sTau = %.9g;" % (sym, tau))
+    L.append("static constexpr int %sNodeN = %d;"
+             % (sym, sum(len(t[0]) for t in trees)))
     offs, tot = [], 0
     for t in trees:
         offs.append(tot)
         tot += len(t[0])
-    L.append("static constexpr int kPrefixTreeOff[kPrefixTreeN] = {"
-             + ",".join(map(str, offs)) + "};")
-    for name, idx in (("kPrefixF", 0), ("kPrefixT", 1), ("kPrefixL", 2),
-                      ("kPrefixR", 3), ("kPrefixV", 4)):
+    L.append("static constexpr int %sTreeOff[%sTreeN] = {"
+             % (sym, sym) + ",".join(map(str, offs)) + "};")
+    for name, idx in (("F", 0), ("T", 1), ("L", 2), ("R", 3), ("V", 4)):
         vals = []
         for t in trees:
             if idx == 0:
@@ -171,23 +184,38 @@ def write_h(path, trees, tau, freq, note="2026-11-26 64 池窗重训，span 域"
             elif idx == 1:
                 vals += ["%.17g" % x for x in t[1]]
             elif idx in (2, 3):
-                vals += [str(x) for x in t[idx]]   # 1-based 树内下标；0 = 叶
+                vals += [str(x) for x in t[idx]]
             else:
                 vals += ["%.17g" % x for x in t[idx]]
         ty = "double" if idx in (1, 4) else "int16_t"
-        L.append("static const %s %s[kPrefixNodeN] = {" % (ty, name))
+        L.append("static const %s %s%s[%sNodeN] = {" % (ty, sym, name, sym))
         for i in range(0, len(vals), 12):
             L.append("  " + ",".join(vals[i:i + 12]) + ",")
         L.append("};")
     chars = list(freq.keys())
     logs = list(freq.values())
     L.append("// 字频表：字（UTF-8 多字节串按下标拼）与 log 频率，线性查找即可")
-    L.append("static const char *kPrefixFreqChar[] = {"
+    L.append("static const char *%sFreqChar[] = {" % sym
              + ",".join(json.dumps(c, ensure_ascii=False) for c in chars) + "};")
-    L.append("static const float kPrefixFreqLog[] = {"
-             + ",".join("%.6gf" % v for v in logs) + "};")
-    L.append("static constexpr int kPrefixFreqN = %d;" % len(chars))
-    open(path, "w", encoding="utf-8").write("\n".join(L) + "\n")
+    L.append("static const double %sFreqLog[] = {" % sym
+             + ",".join("%.17g" % v for v in logs) + "};")
+    L.append("static constexpr int %sFreqN = %d;" % (sym, len(chars)))
+    if words:
+        import prefix_dyn_gate as DG
+        pairs = sorted(((DG.fnv1a32(w), v) for w, v in words))
+        L.append("// 词表（FNV-1a 32 位哈希，按哈希升序二分）：in_dict / dict_lf")
+        L.append("static const uint32_t %sWordHash[] = {" % sym)
+        vs = [str(h) for h, _ in pairs]
+        for i in range(0, len(vs), 16):
+            L.append("  " + ",".join(vs[i:i + 16]) + ",")
+        L.append("};")
+        L.append("static const double %sWordLog[] = {" % sym)
+        vs = ["%.17g" % v for _, v in pairs]
+        for i in range(0, len(vs), 8):
+            L.append("  " + ",".join(vs[i:i + 8]) + ",")
+        L.append("};")
+        L.append("static constexpr int %sWordN = %d;" % (sym, len(pairs)))
+    open(path, "w", encoding="utf-8").write(chr(10).join(L) + chr(10))
 
 
 def main():
