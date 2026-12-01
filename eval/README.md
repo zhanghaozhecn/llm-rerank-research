@@ -199,7 +199,7 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   `--budgets 4-18`；产物 `eval/latency_budget_*.tsv`）**、
   **`latency_grid`（ctx×k×设备的分位延迟，均值口径）**、
   `ab_upgrade`（llama.cpp 升级 A/B）、`gguf_types`（GGUF 张量体检）
-- **tools/**（20）`check_records_v2`、`run_tests`、`eval_rerank`、
+- **tools/**（21）`check_records_v2`、`run_tests`、`eval_rerank`、
   **`lgb/`（2026-11-25：树模型导出的 Lua 侧基准/加载/对拍四脚本
   （`bench_tree.lua` 通用 `<`/`<=` 两语义、支持 XGB `base` 偏置），
   配套 `calib/prefix_confirm_model.py export` 与 `calib/xgb_vs_lgb.py`；
@@ -215,7 +215,15 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   `precommit_conf_report`（2026-11-23：「确定前缀预提交」模式效果研究——
   真实引擎取头候选 → LLM 词级 CE → margin→准确率/覆盖率/按键成本；
   结论见设计文档 §十）**、
+  **`wx_compat_bench.py`（2026-12-01：万象同口径整句评测——pinned 周刊语料、
+  同义归一、macro CER；`engine` 出 top-1/top-3，`llm` 对同一语料做 k=2..5
+  句整句 CE 重排（同时报 `sum_ce` 与 `mean_ce`）；需 `rime_cand_probe.exe`
+  + 万象兼容沙箱。2026-11-30 语料结果：引擎 top-1 81.82%（与
+  `rime_wanxiang_with_gram` 逐句对齐）、字 96.83%；LLM k=3 `sum_ce` 88.07%
+  vs `mean_ce` 78.41%；A 路线上限 beam32 top-1 85.23% / top-10 90.34%，见研究
+  库 README「万象同口径整句评测」）**、
   **`sentence_gen_gram` / `sgen_llm_rerank` / `sgen_llm3_rerank`（2026-11-23：
+  **wiki A/B 产物与数字已于 2026-12-01 退役删除**，以下为历史记录；
   组句候选生成 + LLM 句级重排——任意 Rime 格式 `.gram`（万象 LTS / 官方
   八股文 bgw / 千问内置）+ 万象词库词级 beam 生成 top-5：万象两区命中率
   71%/62%（词表内 83%/85%）、官方 67%/53%、千问 54%/46%；LLM 整句 CE 重排
@@ -234,7 +242,8 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   8 线程 p50 65.5 / 252.2 ms；同日两路合并到同一 context 后 56.2 / 200.1 ms，
   回归 `51.0 + 3.99×Σtoken`；结论见设计文档 §11.7，跨键复用测量见 §11.8）**、
   **`ngram_parity_check.py`（2026-11-23 晚：生产组句器对拍——读留档
-  `sgen_gram_*.test.jsonl` → 跑插件版 `cpp/ngram_parity.lua`（C++ 组句器）
+  `sgen_gram_*.test.jsonl`（**输入集已于 2026-12-01 删除**）→ 跑插件版
+  `cpp/ngram_parity.lua`（C++ 组句器）
   → 逐句比对 top-k 文本/分数并复算 hit@k（只数前 k 条）；全参数下
   100/100 一致，生产裁剪参数 14–16ms/句、hit@5 73%/61%；`--t2s` 供繁体
   方案词典口径；结论见设计文档 §11.10）**、
@@ -255,7 +264,10 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   p95 80）但 hit@1 掉到 47%；K=2/rowcap24 每键 107ms、54%——质量与延迟强冲突，
   最优形态是 gram 管逐键、A 路线管异步句末。
   **2026-11-24 用户定案：结论记录在案、不采用**（理由 = 逐键延迟进不了按键路径；
-  现行架构不变）**、
+  现行架构不变）。**2026-12-01 万象同口径重跑（仅上限参考）**：当前
+  MNN-Pocket-0.3B、索引按当前 64k 词表重建（14,035 条字母串）、CPU 8 线程；
+  176 句上 beam 8/16/32 的 top-1 = 84.09/84.66/85.23%，top-10 oracle 90.34%
+  （beam 32）；单句 2.05/2.62/3.65s，生产不可达）**、
   **`gen_ce_bias_share.py` / `gen_syll_chars.py`（2026-11-26：字-音节 CE 偏置
   表 + 整读表生成器）**——前者按 `char_readings.tsv` / `2-1-字.xlsx` 出
   `(字, 音节) → log 占比`（T1，λ=1，≤0 只打折）；后者按**引擎词库**出
@@ -272,6 +284,33 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
 - **2026-11-27**：`comp_positions.py`（**W 行 v9 `comp` 类标统计**，todo P0-2「确认门新增触发精度」配套）——读 `comp=窗内位次;最终序位次`（只统计带该字段的行，旧行/skip 行不进分母）：①联想窗占比 ②窗内/最终序位次直方图 ③「联想占窗内第 1 位」窗数与占比（= 门新增触发候选窗上界，此前该窗必返回 nil）与「联想占最终序第 1 位」（显示序回归指标，大幅 >0 = 同 span 精确词没压住联想）④C 行 join（`C.ref`→W id，首词取 `path[0]`）：联想占窗首时提交首词==窗首联想词的比例（≈ 若门自动确认窗首联想的正确率）+ 联想被选重的位次分布。`--json` 另存。
 - **真机逐键监控**（ime 仓 `scripts/type_monitor_wiki.py`，本机维护）：wiki 长句 × 上文 0-8 字、100ms/键，逐键读 corpus W + debug pfx；2026-11-27 深夜轮验证 重训模型确认链真机触发（日志 `scratch/type_wiki_*.log`，排障叙事见 ime 仓 `memory/fix-history.md`——TSF 三层上文缺陷 + debug 写入器轮转断笔）
 - **2026-11-29**：`scratch/ce_len_coef_20261129/`（**按 (Token 数 × 字数) 分键标定 CE123 系数——负结论**，用户指令）：60k wiki 多字词域、留一文章 20 折 OOF（`ui`=`ai`）、生产权重基线层2 **96.817%**（纯 CE 95.257%）；分键臂 **+0.000pp**（56 窗改对/56 改错，CI[−0.035,+0.035]，p=1.00），**全样本 in-sample 上界也只有 +0.060pp**；对照 = 全局重标 +0.028 / 仅 ntok 键 −0.010 / 仅字数键 +0.003 / 粗粒度 +0.022 / **尺度-only −0.067（显著负）**；**按可用位权重和归一 −11.07pp**（= 2026-11-24 F1 加权均值的逐键版本，机理同：归一化翻转 1-token 与多 token 的相对优势，本域 1-token 真值占 65%）。机理 = 错窗 53.7% 同键内、跨键错 margin 中位 2.21 nats（<1 nats 仅 229 窗）、单键 t 曲线**峰顶正是生产 t=1.0**（(2,2) 全网格极差 11.2pp）。**生产常数 (1.0,1.10,0.60) 不动**；CE 求和这一族的权重已饱和，后续该转向窗口内候选对相对特征。报告 `scratch/ce_len_coef_20261129/REPORT.md`（含键分布/系数表/精确 McNemar）；加载器与 `derive_pairfix_ratio.load_domain` 逐元素对拍通过
+
+## 万象同口径沙箱（2026-12-01）
+
+`wx_compat_bench.py` 只负责评测，沙箱需自备（`probe-scratch/wxcompat/` 为
+本机样例，不入库）：
+
+1. `shared_data_dir` = `rime-llm-ime/bin/data`；`user_data_dir` = 独立沙箱
+   （**不要**用 `%APPDATA%\Rime`）。
+2. 沙箱放 `luna_pinyin.schema.yaml`（`engine/filters` 去掉 `llm_filter`）、
+   `luna_pinyin.custom.yaml`、`build/luna_pinyin.*`、`wanxiang.dict.yaml`、
+   `wanxiang-lts-zh-hans.gram`。
+3. 引擎口径 patch：`dictionary: wanxiang`、`enable_user_dict: false`、
+   `max_sentences: 3`、`sentence_cutoff_threshold: 0.1`、
+   `sentence_over_phrase: false`、`max_homophones: 8`、`max_homographs: 2`、
+   `contextual_suggestions: false`、grammar `6/2/-14/-6/-100/-18`。
+4. LLM 口径把 `max_sentences` 改 20、`sentence_cutoff_threshold` 改 10、
+   `sentence_over_phrase` 改 true（= 生产组句配置）。
+5. 第一次跑 `rime_cand_probe.exe` 会自动触发沙箱部署（build 复用，仅重写
+   schema）。示例：
+
+```bash
+python -I eval/tools/wx_compat_bench.py engine \
+  --corpus <public_articles_YYYY-MM-DD.txt> \
+  --probe ../rime-llm-ime/bin/rime_cand_probe.exe \
+  --dll ../rime-llm-ime/bin/rime.dll \
+  --shared ../rime-llm-ime/bin/data --user <sandbox_user> --topn 5
+```
 
 ## 约定
 
