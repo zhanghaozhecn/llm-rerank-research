@@ -29,6 +29,7 @@
 eval/*
 !eval/README.md
 !eval/core_conclusions_params.md
+!eval/commercial_ime_bench_20261201.md
 !eval/lib/
 !eval/tools/
 !eval/calib/

@@ -37,6 +37,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <deque>
+#include <unordered_map>
 
 // Config
 static const char* DEFAULT_MODEL_PATH = "d:/gguf_models/Qwen3.5-0.8B-Q4_K_M.gguf";
@@ -56,8 +57,54 @@ static double g_last_step1 = 0;    // 最近一窗的 ctx 预填充段（2026-11
 static double g_last_step23 = 0;   // 最近一窗的 step2+step3 段（候选段延迟, 2026-11-18）
 static int    g_n_windows = 0;
 
-// Tokenize
+// Tokenize（2026-12-02: SIM_TOK=greedy 切到 Chime 词表贪心最长匹配——
+// Chime SNLM 用 36,864 片段词表 + 贪心 ≤6 字（跳过空白、unk=1），
+// llama_tokenize 的 SPM 路径无法复现；默认路径行为不变）
+static bool g_tok_greedy = false;
+static std::unordered_map<std::string, llama_token> g_pieces;
+
+static std::vector<std::string> utf8_chars(const std::string& s) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        int n = 1;
+        if ((c & 0xE0) == 0xC0) n = 2;
+        else if ((c & 0xF0) == 0xE0) n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;
+        if (i + n > s.size()) n = 1;
+        out.push_back(s.substr(i, n));
+        i += n;
+    }
+    return out;
+}
+
+static std::vector<llama_token> greedy_tokenize(const char* text) {
+    std::vector<llama_token> ids;
+    std::vector<std::string> ch = utf8_chars(text);
+    size_t i = 0;
+    while (i < ch.size()) {
+        const std::string& c = ch[i];
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue; }
+        size_t max_span = std::min<size_t>(6, ch.size() - i);
+        bool hit = false;
+        for (size_t span = max_span; span >= 1; span--) {
+            std::string piece;
+            for (size_t k = 0; k < span; k++) piece += ch[i + k];
+            auto it = g_pieces.find(piece);
+            if (it != g_pieces.end()) {
+                ids.push_back(it->second);
+                i += span;
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) { ids.push_back(1); i++; }  // Chime unk = 1
+    }
+    return ids;
+}
+
 static std::vector<llama_token> tokenize(const char* text) {
+    if (g_tok_greedy) return greedy_tokenize(text);
     std::vector<llama_token> toks(128);
     int n = llama_tokenize(g_vocab, text, (int)strlen(text), toks.data(), (int)toks.size(), true, true);
     if (n < 0) { toks.resize(-n); n = llama_tokenize(g_vocab, text, (int)strlen(text), toks.data(), (int)toks.size(), true, true); }
@@ -79,8 +126,13 @@ static std::vector<llama_token> ctx_ids_for_ce(std::vector<llama_token> ids) {
     // 验证过，n=0 保持裸口径才能与 2026-11-25 short_ctx 等既有结果可比。
     if (!kOn || ids.size() != 1) return ids;
     if (g_anchor_vocab != g_vocab) {
-        auto t = tokenize("。");
-        g_anchor_tok = t.empty() ? -1 : (int)t[0];
+        if (g_tok_greedy) {
+            auto it = g_pieces.find("。");
+            g_anchor_tok = it == g_pieces.end() ? -1 : (int)it->second;
+        } else {
+            auto t = tokenize("。");
+            g_anchor_tok = t.empty() ? -1 : (int)t[0];
+        }
         g_anchor_vocab = g_vocab;
     }
     if (g_anchor_tok >= 0) ids.insert(ids.begin(), g_anchor_tok);
@@ -574,11 +626,25 @@ int main(int argc, char* argv[]) {
     }
     if (!g_model) { fprintf(stderr, "FATAL: model load failed\n"); return 3; }
     g_vocab = llama_model_get_vocab(g_model);
+    g_tok_greedy = getenv("SIM_TOK") && strcmp(getenv("SIM_TOK"), "greedy") == 0;
+    if (g_tok_greedy) {
+        const int vs = llama_vocab_n_tokens(g_vocab);
+        for (int i = 0; i < vs; i++) {
+            const char* t = llama_vocab_get_text(g_vocab, i);
+            if (t && *t) g_pieces.emplace(t, i);
+        }
+        fprintf(stderr, "tokenizer: greedy pieces=%zu\n", g_pieces.size());
+    }
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = N_CTX;
     cparams.n_seq_max = 11;  // seq0 + 10 worker seq（标定窗 MAX_CAND=10, 2026-11-05;
                              // 默认 1 会拒收 seq>=1; 生产 rime_llm 为 12）
+    // KV 统一池（2026-12-02）：两版生产均设 kv_unified=true（多 seq 批合成一个
+    // ubatch，每行不再各付一遍权重）；sim 此前缺这一行 → 标准延迟口径偏高。
+    // 默认对齐生产；SIM_KV_UNIFIED=0 回分裂式（与历史 latency_synth 数字可比）。
+    cparams.kv_unified =
+        !(getenv("SIM_KV_UNIFIED") && getenv("SIM_KV_UNIFIED")[0] == '0');
     // SIM_THREADS: 线程数覆盖（默认 N_THREADS=6 不变）；跨模型延迟对比时用来对齐生产
     // 方案里的 cpu_cores（2026-11-29，本机生产=14）
     int n_threads = N_THREADS;

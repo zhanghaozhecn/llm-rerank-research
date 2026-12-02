@@ -68,6 +68,33 @@ def pick_cands(bpe, need, anchors):
     raise SystemExit(f"只找到 {len(out)} 个 3-token 候选（需 {need}）")
 
 
+class GreedyTok:
+    """Chime SNLM 口径：词表贪心最长匹配（≤6 字、跳空白、unk=1）。
+
+    2026-12-02 用于 12L 延迟基准（llama_tokenize 的 SPM 路径复现不了该分词）。
+    与 sim_rerank 的 SIM_TOK=greedy 分支逐字一致。"""
+
+    def __init__(self, path):
+        from gguf import GGUFReader
+        r = GGUFReader(path, "r")
+        toks = list(r.get_field("tokenizer.ggml.tokens").contents())
+        self.vocab = {t: i for i, t in enumerate(toks)}
+
+    def pieces(self, w):
+        out, i = [], 0
+        while i < len(w):
+            for span in range(min(6, len(w) - i), 0, -1):
+                p = w[i:i + span]
+                if p in self.vocab:
+                    out.append(p)
+                    i += span
+                    break
+            else:
+                out.append(None)
+                i += 1
+        return out
+
+
 def build_input(ctx_text, cands_by_k, ctxs, ks, n):
     """→ (lines, cells)；每个 cell = n 行同形窗口。"""
     lines, cells = [], []
@@ -136,6 +163,9 @@ def main():
     ap.add_argument("--no-ce", action="store_true",
                     help="不传 --ce（不计算 CE；仅排查用）")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--tok", default="bpe", choices=["bpe", "greedy"],
+                    help="候选分词口径: bpe=GGUF 词表 BPE（llama_tokenize）；"
+                         "greedy=Chime 贪心（配 SIM_TOK=greedy）")
     a = ap.parse_args()
     name, path = a.model.split("=", 1)
     name = name.strip()
@@ -146,7 +176,7 @@ def main():
     anchors = [json.loads(l) for l in open(ANCH, encoding="utf-8")]
     # 固定上文取**足够长**的锚点（60k 链首窗可能只有 1 字，无法截到 ctx20）
     ctx_text = next(a["ctx"] for a in anchors if len(a["ctx"]) >= 120)
-    bpe = BPE(path)
+    bpe = GreedyTok(path) if a.tok == "greedy" else BPE(path)
     cands = pick_cands(bpe, max(ks), anchors)
     ck = {k: cands[:k] for k in ks}
     _bad, nt = verify_ntok(SIM["cpu"], path, ck[max(ks)], ctx_text, 0)

@@ -23,7 +23,10 @@ fusion_sweep_all 装载器）与 `tools/audit_article_session`（真机文章逐
   `pairfix_pron`（读音证据库）、`audit_xlsx`（TSV↔XLSX）、
   **`gguf_bpe`（2026-11-18：GGUF 词表复刻的字节级 BPE，选 3-token 候选/量 ctx 覆盖）**、
   **`wxgram`（2026-11-23：万象 LTS `.gram` 纯 Python 读取——Rime::Grammar/1.0
-  与 DartsGrammar/3 双格式、Darts 双数组 lookup、`Octagram::Query` 复刻）**
+  与 DartsGrammar/3 双格式、Darts 双数组 lookup、`Octagram::Query` 复刻）**、
+  **`ce_cache`（2026-12-02：通用 CE 缓存——sid = `window_key_ctx(ctx, 候选窗)`
+  与 `run_ce_cohort` 同构；load/append/lookup + CE123 加权；换模型只换 `ce_sub`
+  目录即可同窗配对，每个模型只算一遍）**
 - **prep/**（7）语料/队列/用户域准备：`build_segment_cache`、
   `cohort_unigram`、`hanlp_seg_worker`（HanLP 常驻子进程, 由
   corpus_std.ensure_segment_cache 拉起）、`prep_cohort_full`（全枚举链）、

@@ -147,6 +147,7 @@ int main(int argc, char **argv) {
 
     double sum = 0.0;
     int counted = 0;
+    double ce3w[3] = {-1.0, -1.0, -1.0};
     if (llama_decode(ctx, b) == 0) {
       for (int j = 0; j < (int)kids.size(); j++) {
         int row = nc - 1 + j;
@@ -155,14 +156,16 @@ int main(int argc, char **argv) {
         const float *lg = llama_get_logits_ith(ctx, row);
         if (!lg)
           continue;
-        sum += cross_entropy(lg, vs, kids[j]);
+        double ce = cross_entropy(lg, vs, kids[j]);
+        sum += ce;
+        if (counted < 3) ce3w[counted] = ce;
         counted++;
       }
     }
     llama_batch_free(b);
     double mean = counted ? sum / counted : 0.0;
-    printf("%s\t%s\t%.6f\t%.6f\t%d\t%d\n", sid.c_str(), idx.c_str(), sum, mean,
-           counted, nc);
+    printf("%s\t%s\t%.6f\t%.6f\t%d\t%d\t%.6f\t%.6f\t%.6f\n", sid.c_str(),
+           idx.c_str(), sum, mean, counted, nc, ce3w[0], ce3w[1], ce3w[2]);
     fflush(stdout);
   }
 
